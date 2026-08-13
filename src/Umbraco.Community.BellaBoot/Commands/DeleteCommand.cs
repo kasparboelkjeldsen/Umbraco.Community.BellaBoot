@@ -17,16 +17,22 @@ public static class DeleteCommand
         {
             Description = "Package root directory (defaults to current directory)",
         };
+        var yesOpt = new Option<bool>("--yes", "-y")
+        {
+            Description = "Skip the confirmation prompt",
+        };
 
         var command = new Command("delete", "Remove a target Umbraco instance and its nuget variant");
         command.Aliases.Add("del");
         command.Arguments.Add(versionArg);
         command.Options.Add(outputOpt);
+        command.Options.Add(yesOpt);
 
         command.SetAction((parseResult) =>
         {
             var version = parseResult.GetValue(versionArg)!;
             var outputPath = parseResult.GetValue(outputOpt);
+            var yes = parseResult.GetValue(yesOpt);
 
             AnsiConsole.Write(new FigletText("BellaBoot").Color(Color.HotPink));
 
@@ -47,6 +53,16 @@ public static class DeleteCommand
             {
                 AnsiConsole.MarkupLine($"[yellow]Nothing to delete:[/] no [grey]Umbraco/{version}[/] or [grey]Umbraco/{version}-nuget[/] found.");
                 return 0;
+            }
+
+            if (!yes)
+            {
+                var names = string.Join(", ", toDelete.Select(d => $"Umbraco/{Path.GetFileName(d)}/"));
+                if (!AnsiConsole.Confirm($"Delete [red]{names}[/] (including any local content/database)?", defaultValue: false))
+                {
+                    AnsiConsole.MarkupLine("[grey]Aborted.[/]");
+                    return 0;
+                }
             }
 
             foreach (var dir in toDelete)

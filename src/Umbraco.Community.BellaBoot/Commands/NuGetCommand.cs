@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Spectre.Console;
@@ -39,7 +40,7 @@ public static class NuGetCommand
             DefaultValueFactory = _ => "Administrator",
         };
 
-        var command = new Command("nuget", "Pack the backend as a local NuGet and spin up an Umbraco test instance that installs it");
+        var command = new Command("nuget", "Pack the backend as a local NuGet and spin up (or update) an Umbraco test instance that installs it");
         command.Arguments.Add(versionArg);
         command.Options.Add(outputOpt);
         command.Options.Add(modelsModeOpt);
@@ -58,24 +59,14 @@ public static class NuGetCommand
 
             AnsiConsole.Write(new FigletText("BellaBoot").Color(Color.HotPink));
 
-            var targetDir = string.IsNullOrEmpty(outputPath)
-                ? Directory.GetCurrentDirectory()
-                : Path.GetFullPath(outputPath);
+            var targetDir = Workspace.ResolveTargetDir(outputPath);
 
-            // Find backend csproj
-            var backendCsproj = Directory.GetDirectories(targetDir, "*.Backend")
-                .SelectMany(d => Directory.GetFiles(d, "*.csproj"))
-                .FirstOrDefault();
-
+            var backendCsproj = Workspace.FindBackendCsproj(targetDir);
             if (backendCsproj is null)
             {
                 AnsiConsole.MarkupLine("[red]Error:[/] No [grey]*.Backend/*.csproj[/] found. Run from your package root after scaffolding.");
                 return 1;
             }
-
-            // Increment patch version and get package metadata
-            var (newVersion, packageId) = IncrementPatchVersion(backendCsproj);
-            AnsiConsole.MarkupLine($"  Package     : [cyan]{packageId}[/] [grey]{newVersion}[/]");
 
             // Resolve Umbraco version
             string versionSelection;
@@ -96,13 +87,42 @@ public static class NuGetCommand
             }
 
             bool isExplicitVersion = versionSelection is not ("Latest" or "LTS");
-            var folderSuffix = isExplicitVersion ? $"{versionSelection}-nuget" : "_installing";
 
-            AnsiConsole.MarkupLine($"  Version     : [cyan]{versionSelection}[/]");
+            string? knownVersion = isExplicitVersion ? versionSelection : null;
+            if (versionSelection == "Latest")
+            {
+                var fetched = await AnsiConsole.Status()
+                    .StartAsync("Checking latest release...", async ctx =>
+                    {
+                        ctx.Spinner(Spinner.Known.Dots);
+                        return await TargetCommand.FetchLatestVersionAsync(ct);
+                    });
+                if (fetched is not null)
+                    knownVersion = fetched;
+            }
+
+            // A prerelease Umbraco may need a newer framework in the package before packing
+            if (knownVersion is not null)
+                await Workspace.EnsureBackendFrameworkAsync(backendCsproj, knownVersion, ct);
+
+            // Bump patch version and pack to /nuget
+            var (packageId, currentVersion) = ReadPackageInfo(backendCsproj);
+            var newVersion = BumpPatch(currentVersion);
+            if (newVersion is null)
+            {
+                AnsiConsole.MarkupLine($"[yellow]Warning:[/] Could not bump version [grey]{currentVersion}[/] — packing as-is.");
+                newVersion = currentVersion;
+            }
+            else
+            {
+                WriteVersion(backendCsproj, newVersion);
+            }
+
+            AnsiConsole.MarkupLine($"  Package     : [cyan]{packageId}[/] [grey]{newVersion}[/]");
+            AnsiConsole.MarkupLine($"  Version     : [cyan]{knownVersion ?? versionSelection}[/]");
             AnsiConsole.MarkupLine($"  Models mode : [cyan]{modelsMode}[/]");
             AnsiConsole.WriteLine();
 
-            // Pack backend to /nuget
             var nugetDir = Path.Combine(targetDir, "nuget");
             Directory.CreateDirectory(nugetDir);
 
@@ -110,13 +130,15 @@ public static class NuGetCommand
                 .StartAsync($"Packing {packageId} {newVersion}...", async ctx =>
                 {
                     ctx.Spinner(Spinner.Known.Dots);
-                    return await TargetCommand.RunAsync(
+                    return await Workspace.RunAsync(
                         "dotnet", ["pack", backendCsproj, "-o", nugetDir, "-c", "Release"], targetDir, ct);
                 });
 
             if (packCode != 0)
             {
-                AnsiConsole.MarkupLine("[red]dotnet pack failed[/]");
+                if (newVersion != currentVersion)
+                    WriteVersion(backendCsproj, currentVersion);
+                AnsiConsole.MarkupLine("[red]dotnet pack failed[/] — version bump reverted.");
                 AnsiConsole.MarkupLine($"[grey]{packOutput}[/]");
                 return 1;
             }
@@ -124,44 +146,29 @@ public static class NuGetCommand
             AnsiConsole.MarkupLine($"[green]Packed[/] → [grey]nuget/{packageId}.{newVersion}.nupkg[/]");
             AnsiConsole.WriteLine();
 
-            // Detect / install Umbraco templates
-            var (listCode, listOutput) = await TargetCommand.RunAsync(
-                "dotnet", ["new", "list", "umbraco"], targetDir, ct);
-
-            bool templatesInstalled = listCode == 0
-                && !listOutput.Contains("No templates found", StringComparison.OrdinalIgnoreCase);
-
-            if (!templatesInstalled)
+            // Reuse an existing instance when we already have one for this version
+            if (knownVersion is not null)
             {
-                AnsiConsole.MarkupLine("[yellow]Umbraco.Templates not found[/] — installing...");
-
-                var (installCode, installOutput) = await AnsiConsole.Status()
-                    .StartAsync("Installing Umbraco.Templates...", async ctx =>
-                    {
-                        ctx.Spinner(Spinner.Known.Dots);
-                        return await TargetCommand.RunAsync(
-                            "dotnet", ["new", "install", "Umbraco.Templates"], targetDir, ct);
-                    });
-
-                if (installCode != 0)
+                var existingDir = Path.Combine(targetDir, "Umbraco", $"{knownVersion}-nuget");
+                if (Directory.Exists(existingDir))
                 {
-                    AnsiConsole.MarkupLine("[red]Failed to install Umbraco.Templates[/]");
-                    AnsiConsole.MarkupLine($"[grey]{installOutput}[/]");
-                    return 1;
+                    AnsiConsole.MarkupLine($"[grey]Umbraco/{knownVersion}-nuget/ already exists[/] — updating package.");
+                    return await InstallPackageAsync(existingDir, packageId, newVersion, nugetDir, knownVersion, ct);
                 }
-
-                AnsiConsole.MarkupLine("[green]Umbraco.Templates installed[/]");
-                AnsiConsole.WriteLine();
             }
+
+            if (!await TargetCommand.EnsureTemplatesAsync(knownVersion, targetDir, ct))
+                return 1;
 
             Directory.CreateDirectory(Path.Combine(targetDir, "Umbraco"));
 
-            var umbracoProjectDir = Path.Combine(targetDir, "Umbraco", folderSuffix);
+            var folderName = knownVersion is not null ? $"{knownVersion}-nuget" : "_installing";
+            var umbracoProjectDir = Path.Combine(targetDir, "Umbraco", folderName);
 
             var newArgs = new List<string>
             {
                 "new", "umbraco",
-                "-n", isExplicitVersion ? $"Umbraco-{versionSelection}-nuget" : "Umbraco",
+                "-n", knownVersion is not null ? $"Umbraco-{knownVersion}-nuget" : "Umbraco",
                 "-o", umbracoProjectDir,
                 "--models-mode", modelsMode,
                 "--email", email,
@@ -169,14 +176,14 @@ public static class NuGetCommand
                 "--friendly-name", friendlyName,
             };
 
-            if (versionSelection == "LTS") newArgs.AddRange(["-r", "LTS"]);
-            else if (versionSelection == "Latest") newArgs.AddRange(["-r", "Latest"]);
+            if (knownVersion is null && versionSelection is "Latest" or "LTS")
+                newArgs.AddRange(["-r", versionSelection]);
 
             var (newCode, newOutput) = await AnsiConsole.Status()
-                .StartAsync($"Installing Umbraco {versionSelection}...", async ctx =>
+                .StartAsync($"Installing Umbraco {knownVersion ?? versionSelection}...", async ctx =>
                 {
                     ctx.Spinner(Spinner.Known.Dots);
-                    return await TargetCommand.RunAsync("dotnet", [.. newArgs], targetDir, ct);
+                    return await Workspace.RunAsync("dotnet", [.. newArgs], targetDir, ct);
                 });
 
             if (newCode != 0)
@@ -186,13 +193,13 @@ public static class NuGetCommand
                 return 1;
             }
 
-            // Rename _installing to <version>-nuget for Latest/LTS
-            string resolvedVersion = versionSelection;
+            // Rename _installing to <version>-nuget when the version had to be detected afterwards
+            string resolvedVersion = knownVersion ?? versionSelection;
             var finalProjectDir = umbracoProjectDir;
-            if (!isExplicitVersion)
+            if (knownVersion is null)
             {
                 var tempCsproj = Directory.GetFiles(umbracoProjectDir, "*.csproj").FirstOrDefault();
-                var detected = tempCsproj is not null ? ExtractUmbracoVersion(tempCsproj) : null;
+                var detected = tempCsproj is not null ? TargetCommand.ExtractUmbracoVersion(tempCsproj) : null;
                 if (detected is not null)
                 {
                     resolvedVersion = detected;
@@ -206,71 +213,94 @@ public static class NuGetCommand
             // Write nuget.config so the project can restore from the local feed
             WriteNugetConfig(finalProjectDir, nugetDir);
 
-            // Install uSync
             var (usyncCode, _) = await AnsiConsole.Status()
                 .StartAsync("Installing uSync...", async ctx =>
                 {
                     ctx.Spinner(Spinner.Known.Dots);
-                    return await TargetCommand.RunAsync(
+                    return await Workspace.RunAsync(
                         "dotnet", ["add", "package", "uSync"], finalProjectDir, ct);
                 });
 
             if (usyncCode != 0)
                 AnsiConsole.MarkupLine("[yellow]Warning:[/] uSync install failed — add manually with [grey]dotnet add package uSync[/]");
 
-            // Install local NuGet package
-            var (pkgCode, pkgOutput) = await AnsiConsole.Status()
-                .StartAsync($"Installing {packageId} {newVersion} from local feed...", async ctx =>
-                {
-                    ctx.Spinner(Spinner.Known.Dots);
-                    return await TargetCommand.RunAsync(
-                        "dotnet", ["add", "package", packageId, "--source", nugetDir, "--version", newVersion],
-                        finalProjectDir, ct);
-                });
-
-            if (pkgCode != 0)
-            {
-                AnsiConsole.MarkupLine($"[yellow]Warning:[/] Could not install [cyan]{packageId}[/] — add manually.");
-                AnsiConsole.MarkupLine($"[grey]{pkgOutput}[/]");
-            }
-
-            // Add to solution
             var slnxPath = Directory.GetFiles(targetDir, "*.slnx").FirstOrDefault();
             if (slnxPath is not null)
                 TargetCommand.AddProjectToSolution(slnxPath, finalProjectDir, targetDir);
 
-            AnsiConsole.WriteLine();
-            var displayVersion = $"{resolvedVersion}-nuget";
-            AnsiConsole.MarkupLine($"[bold green]Done![/] Umbraco [cyan]{displayVersion}[/] with [cyan]{packageId} {newVersion}[/] at [grey]Umbraco/{displayVersion}/[/]");
-            AnsiConsole.MarkupLine($"[grey]cd Umbraco/{displayVersion} && dotnet run[/]");
-
-            return 0;
+            return await InstallPackageAsync(finalProjectDir, packageId, newVersion, nugetDir, resolvedVersion, ct);
         });
 
         return command;
     }
 
-    private static (string newVersion, string packageId) IncrementPatchVersion(string csprojPath)
+    private static async Task<int> InstallPackageAsync(
+        string projectDir, string packageId, string packageVersion, string nugetDir,
+        string umbracoVersion, CancellationToken ct)
+    {
+        var (pkgCode, pkgOutput) = await AnsiConsole.Status()
+            .StartAsync($"Installing {packageId} {packageVersion} from local feed...", async ctx =>
+            {
+                ctx.Spinner(Spinner.Known.Dots);
+                return await Workspace.RunAsync(
+                    "dotnet", ["add", "package", packageId, "--source", nugetDir, "--version", packageVersion],
+                    projectDir, ct);
+            });
+
+        if (pkgCode != 0)
+        {
+            AnsiConsole.MarkupLine($"[red]Error:[/] Could not install [cyan]{packageId}[/] — add manually.");
+            AnsiConsole.MarkupLine($"[grey]{pkgOutput}[/]");
+            return 1;
+        }
+
+        var displayVersion = $"{umbracoVersion}-nuget";
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine($"[bold green]Done![/] Umbraco [cyan]{displayVersion}[/] with [cyan]{packageId} {packageVersion}[/] at [grey]Umbraco/{displayVersion}/[/]");
+        AnsiConsole.MarkupLine($"[grey]cd Umbraco/{displayVersion} && dotnet run[/]");
+        return 0;
+    }
+
+    internal static (string packageId, string currentVersion) ReadPackageInfo(string csprojPath)
+    {
+        var doc = XDocument.Load(csprojPath);
+        return (
+            doc.Descendants("PackageId").FirstOrDefault()?.Value ?? Path.GetFileNameWithoutExtension(csprojPath),
+            doc.Descendants("Version").FirstOrDefault()?.Value ?? "0.0.0");
+    }
+
+    internal static string? Bump(string version, string part = "patch")
+    {
+        var match = Regex.Match(version, @"^(\d+)\.(\d+)\.(\d+)(.*)$");
+        if (!match.Success)
+            return null;
+
+        var major = int.Parse(match.Groups[1].Value);
+        var minor = int.Parse(match.Groups[2].Value);
+        var patch = int.Parse(match.Groups[3].Value);
+
+        return part switch
+        {
+            "major" => $"{major + 1}.0.0{match.Groups[4].Value}",
+            "minor" => $"{major}.{minor + 1}.0{match.Groups[4].Value}",
+            _ => $"{major}.{minor}.{patch + 1}{match.Groups[4].Value}",
+        };
+    }
+
+    private static string? BumpPatch(string version) => Bump(version);
+
+    internal static void WriteVersion(string csprojPath, string version)
     {
         var doc = XDocument.Load(csprojPath);
         var versionEl = doc.Descendants("Version").FirstOrDefault();
-        var packageIdEl = doc.Descendants("PackageId").FirstOrDefault();
+        if (versionEl is null)
+            return;
 
-        var current = versionEl?.Value ?? "0.0.0";
-        var parts = current.Split('.');
-        if (parts.Length >= 3 && int.TryParse(parts[^1], out var patch))
-            parts[^1] = (patch + 1).ToString();
-        var newVersion = string.Join('.', parts);
+        versionEl.Value = version;
 
-        if (versionEl is not null)
-            versionEl.Value = newVersion;
-
-        var xmlSettings = new XmlWriterSettings { Indent = true };
+        var xmlSettings = new XmlWriterSettings { OmitXmlDeclaration = true, Indent = true };
         using var writer = XmlWriter.Create(csprojPath, xmlSettings);
         doc.Save(writer);
-
-        var packageId = packageIdEl?.Value ?? Path.GetFileNameWithoutExtension(csprojPath);
-        return (newVersion, packageId);
     }
 
     private static void WriteNugetConfig(string projectDir, string nugetDir)
@@ -285,36 +315,5 @@ public static class NuGetCommand
             </configuration>
             """;
         File.WriteAllText(Path.Combine(projectDir, "nuget.config"), content, System.Text.Encoding.UTF8);
-    }
-
-    private static string? ExtractUmbracoVersion(string csprojPath)
-    {
-        try
-        {
-            var csproj = XDocument.Load(csprojPath);
-            var inlineVersion = csproj.Descendants("PackageReference")
-                .FirstOrDefault(e => string.Equals(
-                    e.Attribute("Include")?.Value, "Umbraco.Cms",
-                    StringComparison.OrdinalIgnoreCase))
-                ?.Attribute("Version")?.Value;
-
-            if (inlineVersion is not null)
-                return inlineVersion;
-
-            var propsPath = Path.Combine(Path.GetDirectoryName(csprojPath)!, "Directory.Packages.props");
-            if (!File.Exists(propsPath))
-                return null;
-
-            var props = XDocument.Load(propsPath);
-            return props.Descendants("PackageVersion")
-                .FirstOrDefault(e => string.Equals(
-                    e.Attribute("Include")?.Value, "Umbraco.Cms",
-                    StringComparison.OrdinalIgnoreCase))
-                ?.Attribute("Version")?.Value;
-        }
-        catch
-        {
-            return null;
-        }
     }
 }

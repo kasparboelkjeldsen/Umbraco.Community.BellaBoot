@@ -1,4 +1,6 @@
 <Solution>
   <Project Path="{name}.Backend/{name}.Backend.csproj" />
+<!--#frontend-->
   <Project Path="{name}.Extension/{name}.Extension.esproj" />
+<!--/frontend-->
 </Solution>

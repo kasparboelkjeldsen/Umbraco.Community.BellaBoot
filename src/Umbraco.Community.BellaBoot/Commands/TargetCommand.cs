@@ -65,12 +65,10 @@ public static class TargetCommand
                 ? Directory.GetCurrentDirectory()
                 : Path.GetFullPath(outputPath);
 
-            // Warn if this doesn't look like a package project root
-            var hasBackend = Directory.GetDirectories(targetDir, "*.Backend").Length > 0;
-            var hasExtension = Directory.GetDirectories(targetDir, "*.Extension").Length > 0;
-            if (!hasBackend || !hasExtension)
+            // Warn if this doesn't look like a package project root (Extension is optional — backend-only packages)
+            if (Directory.GetDirectories(targetDir, "*.Backend").Length == 0)
             {
-                AnsiConsole.MarkupLine("[yellow]Warning:[/] No [grey]*.Backend[/] or [grey]*.Extension[/] folders found here.");
+                AnsiConsole.MarkupLine("[yellow]Warning:[/] No [grey]*.Backend[/] folder found here.");
                 AnsiConsole.MarkupLine("[grey]Run this command from your package project root after scaffolding.[/]");
                 AnsiConsole.WriteLine();
             }
@@ -124,32 +122,8 @@ public static class TargetCommand
             AnsiConsole.MarkupLine($"  Models mode : [cyan]{modelsMode}[/]");
             AnsiConsole.WriteLine();
 
-            // Check whether Umbraco templates are installed
-            var (listCode, listOutput) = await RunAsync("dotnet", ["new", "list", "umbraco"], targetDir, ct);
-            bool templatesInstalled = listCode == 0
-                && !listOutput.Contains("No templates found", StringComparison.OrdinalIgnoreCase);
-
-            if (!templatesInstalled)
-            {
-                AnsiConsole.MarkupLine("[yellow]Umbraco.Templates not found[/] — installing...");
-
-                var (installCode, installOutput) = await AnsiConsole.Status()
-                    .StartAsync("Installing Umbraco.Templates...", async ctx =>
-                    {
-                        ctx.Spinner(Spinner.Known.Dots);
-                        return await RunAsync("dotnet", ["new", "install", "Umbraco.Templates"], targetDir, ct);
-                    });
-
-                if (installCode != 0)
-                {
-                    AnsiConsole.MarkupLine("[red]Failed to install Umbraco.Templates[/]");
-                    AnsiConsole.MarkupLine($"[grey]{installOutput}[/]");
-                    return 1;
-                }
-
-                AnsiConsole.MarkupLine("[green]Umbraco.Templates installed[/]");
-                AnsiConsole.WriteLine();
-            }
+            if (!await EnsureTemplatesAsync(knownVersion, targetDir, ct))
+                return 1;
 
             Directory.CreateDirectory(Path.Combine(targetDir, "Umbraco"));
 
@@ -167,14 +141,16 @@ public static class TargetCommand
                 "--friendly-name", friendlyName,
             };
 
-            if (versionSelection == "LTS") newArgs.AddRange(["-r", "LTS"]);
-            else if (versionSelection == "Latest") newArgs.AddRange(["-r", "Latest"]);
+            // With a version-pinned templates package, the default release is that version;
+            // the release flag is only meaningful when we couldn't pin
+            if (knownVersion is null && versionSelection is "Latest" or "LTS")
+                newArgs.AddRange(["-r", versionSelection]);
 
             var (newCode, newOutput) = await AnsiConsole.Status()
-                .StartAsync($"Installing Umbraco {versionSelection}...", async ctx =>
+                .StartAsync($"Installing Umbraco {knownVersion ?? versionSelection}...", async ctx =>
                 {
                     ctx.Spinner(Spinner.Known.Dots);
-                    return await RunAsync("dotnet", [.. newArgs], targetDir, ct);
+                    return await Workspace.RunAsync("dotnet", [.. newArgs], targetDir, ct);
                 });
 
             if (newCode != 0)
@@ -206,7 +182,7 @@ public static class TargetCommand
                 .StartAsync("Installing uSync...", async ctx =>
                 {
                     ctx.Spinner(Spinner.Known.Dots);
-                    return await RunAsync("dotnet", ["add", "package", "uSync"], finalProjectDir, ct);
+                    return await Workspace.RunAsync("dotnet", ["add", "package", "uSync"], finalProjectDir, ct);
                 });
 
             if (usyncCode != 0)
@@ -223,9 +199,9 @@ public static class TargetCommand
             }
 
             // Add project reference from Umbraco to Backend
-            var backendCsproj = Directory.GetDirectories(targetDir, "*.Backend")
-                .SelectMany(d => Directory.GetFiles(d, "*.csproj"))
-                .FirstOrDefault();
+            var backendCsproj = Workspace.FindBackendCsproj(targetDir);
+
+            await Workspace.EnsureBackendFrameworkAsync(backendCsproj, resolvedVersion, ct);
 
             if (backendCsproj is not null)
             {
@@ -233,7 +209,7 @@ public static class TargetCommand
                     .StartAsync("Adding backend reference...", async ctx =>
                     {
                         ctx.Spinner(Spinner.Known.Dots);
-                        return await RunAsync("dotnet", ["add", "reference", backendCsproj], finalProjectDir, ct);
+                        return await Workspace.RunAsync("dotnet", ["add", "reference", backendCsproj], finalProjectDir, ct);
                     });
 
                 if (refCode != 0)
@@ -278,30 +254,30 @@ public static class TargetCommand
         doc.Save(writer);
     }
 
-    internal static async Task<(int exitCode, string output)> RunAsync(
-        string fileName, string[] args, string workingDir, CancellationToken ct = default)
+    // The umbraco template scaffolds the CMS version its own package version dictates,
+    // so an explicit target version means installing that exact templates version
+    internal static async Task<bool> EnsureTemplatesAsync(string? version, string workingDir, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(fileName)
-        {
-            WorkingDirectory = workingDir,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var arg in args)
-            psi.ArgumentList.Add(arg);
+        var package = version is null ? "Umbraco.Templates" : $"Umbraco.Templates::{version}";
 
-        using var process = Process.Start(psi)!;
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = process.StandardError.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct);
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        return (process.ExitCode, stdout + stderr);
+        var (code, output) = await AnsiConsole.Status()
+            .StartAsync($"Installing {package}...", async ctx =>
+            {
+                ctx.Spinner(Spinner.Known.Dots);
+                return await Workspace.RunAsync("dotnet", ["new", "install", package, "--force"], workingDir, ct);
+            });
+
+        if (code != 0)
+        {
+            AnsiConsole.MarkupLine($"[red]Failed to install {package}[/]");
+            AnsiConsole.MarkupLine($"[grey]{output}[/]");
+            return false;
+        }
+
+        return true;
     }
 
-    private static async Task<string?> FetchLatestVersionAsync(CancellationToken ct)
+    internal static async Task<string?> FetchLatestVersionAsync(CancellationToken ct)
     {
         try
         {
@@ -317,7 +293,7 @@ public static class TargetCommand
         }
     }
 
-    private static string? ExtractUmbracoVersion(string csprojPath)
+    internal static string? ExtractUmbracoVersion(string csprojPath)
     {
         try
         {

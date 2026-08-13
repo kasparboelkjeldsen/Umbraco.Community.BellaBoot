@@ -7,16 +7,23 @@ public static class DistUsyncCommand
 {
     public static Command Build()
     {
+        var sourceArg = new Argument<string?>("source")
+        {
+            Description = "Instance to use as source (e.g. 17.3.5). Defaults to the one with the newest uSync files.",
+            Arity = ArgumentArity.ZeroOrOne,
+        };
         var outputOpt = new Option<string?>("--output", "-o")
         {
             Description = "Package root directory (defaults to current directory)",
         };
 
-        var command = new Command("dist-usync", "Distribute the most recently updated uSync folder across all Umbraco targets");
+        var command = new Command("dist-usync", "Distribute a uSync folder across all Umbraco targets");
+        command.Arguments.Add(sourceArg);
         command.Options.Add(outputOpt);
 
         command.SetAction((parseResult) =>
         {
+            var sourceInput = parseResult.GetValue(sourceArg);
             var outputPath = parseResult.GetValue(outputOpt);
             var targetDir = string.IsNullOrEmpty(outputPath)
                 ? Directory.GetCurrentDirectory()
@@ -41,7 +48,7 @@ public static class DistUsyncCommand
                 return 0;
             }
 
-            // Find the uSync dir with the newest files — that's our source
+            // Source is either explicit or the uSync dir with the newest files
             var withUsync = allTargets
                 .Select(d => (dir: d, usync: Path.Combine(d, "uSync")))
                 .Where(x => Directory.Exists(x.usync))
@@ -55,7 +62,24 @@ public static class DistUsyncCommand
                 return 0;
             }
 
-            var (sourceDir, sourceUsync, sourceNewest) = withUsync[0];
+            (string sourceDir, string sourceUsync, DateTime sourceNewest) source;
+            if (!string.IsNullOrEmpty(sourceInput))
+            {
+                var match = withUsync.FirstOrDefault(x => Path.GetFileName(x.dir) == sourceInput);
+                if (match.dir is null)
+                {
+                    AnsiConsole.MarkupLine($"[red]Error:[/] [grey]Umbraco/{sourceInput}/uSync[/] not found.");
+                    AnsiConsole.MarkupLine($"Available: {string.Join(", ", withUsync.Select(x => $"[grey]{Path.GetFileName(x.dir)}[/]"))}");
+                    return 1;
+                }
+                source = match;
+            }
+            else
+            {
+                source = withUsync[0];
+            }
+
+            var (sourceDir, sourceUsync, sourceNewest) = source;
             var sourceName = Path.GetFileName(sourceDir);
 
             AnsiConsole.MarkupLine($"Source : [cyan]{sourceName}[/]  [grey](newest file: {sourceNewest:yyyy-MM-dd HH:mm:ss})[/]");

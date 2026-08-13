@@ -23,8 +23,8 @@ public static class HelpCommand
 
             table.AddRow(
                 "[green]new[/] [grey]<name>[/]",
-                "Scaffold a new package project",
-                "[grey]--output -o, --author[/]");
+                "Scaffold a new package project\n(--backend-only skips the frontend)",
+                "[grey]--output -o, --author,\n--backend-only -b[/]");
 
             table.AddRow(
                 "[green]target[/] [grey][[version]][/]",
@@ -38,18 +38,28 @@ public static class HelpCommand
 
             table.AddRow(
                 "[green]dev[/] [grey][[version]][/]",
-                "dotnet watch + vite watch against\na live Umbraco instance",
-                "[grey]--output -o, --frontend-only -f[/]");
+                "dotnet watch + vite watch against a live\nUmbraco instance; regenerates the API client\non contract changes; filtered event log",
+                "[grey]--frontend-only -f, --verbose -v,\n--no-generate, --open, --output -o[/]");
 
             table.AddRow(
-                "[green]dist-usync[/]",
-                "Copy the newest uSync folder\nto all other Umbraco instances",
+                "[green]generate[/] [grey][[version]][/]",
+                "Regenerate the typed API client from a\nrunning instance's OpenAPI spec",
+                "[grey]--output -o[/]");
+
+            table.AddRow(
+                "[green]list[/] [grey]|[/] [green]ls[/]",
+                "List Umbraco test instances\nwith version, type and size",
+                "[grey]--output -o[/]");
+
+            table.AddRow(
+                "[green]dist-usync[/] [grey][[source]][/]",
+                "Copy a uSync folder (newest by default)\nto all other Umbraco instances",
                 "[grey]--output -o[/]");
 
             table.AddRow(
                 "[green]delete[/] [grey]|[/] [green]del[/] [grey]<version>[/]",
                 "Remove a target Umbraco instance\nand its nuget variant from disk and solution",
-                "[grey]--output -o[/]");
+                "[grey]--yes -y, --output -o[/]");
 
             AnsiConsole.Write(table);
             AnsiConsole.WriteLine();
