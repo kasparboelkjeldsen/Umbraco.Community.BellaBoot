@@ -199,13 +199,15 @@ public static class NuGetCommand
             if (knownVersion is null)
             {
                 var tempCsproj = Directory.GetFiles(umbracoProjectDir, "*.csproj").FirstOrDefault();
-                var detected = tempCsproj is not null ? TargetCommand.ExtractUmbracoVersion(tempCsproj) : null;
-                if (detected is not null)
+                var detected = Workspace.SafeVersionFolder(
+                    Workspace.DetectRestoredUmbracoVersion(umbracoProjectDir)
+                    ?? (tempCsproj is not null ? TargetCommand.ExtractUmbracoVersion(tempCsproj) : null));
+                if (detected is not null && tempCsproj is not null)
                 {
                     resolvedVersion = detected;
                     finalProjectDir = Path.Combine(targetDir, "Umbraco", $"{resolvedVersion}-nuget");
                     Directory.Move(umbracoProjectDir, finalProjectDir);
-                    var movedCsproj = Path.Combine(finalProjectDir, Path.GetFileName(tempCsproj!));
+                    var movedCsproj = Path.Combine(finalProjectDir, Path.GetFileName(tempCsproj));
                     File.Move(movedCsproj, Path.Combine(finalProjectDir, $"Umbraco-{resolvedVersion}-nuget.csproj"));
                 }
             }
@@ -213,16 +215,7 @@ public static class NuGetCommand
             // Write nuget.config so the project can restore from the local feed
             WriteNugetConfig(finalProjectDir, nugetDir);
 
-            var (usyncCode, _) = await AnsiConsole.Status()
-                .StartAsync("Installing uSync...", async ctx =>
-                {
-                    ctx.Spinner(Spinner.Known.Dots);
-                    return await Workspace.RunAsync(
-                        "dotnet", ["add", "package", "uSync"], finalProjectDir, ct);
-                });
-
-            if (usyncCode != 0)
-                AnsiConsole.MarkupLine("[yellow]Warning:[/] uSync install failed — add manually with [grey]dotnet add package uSync[/]");
+            await Workspace.InstallUsyncAsync(finalProjectDir, resolvedVersion, ct);
 
             var slnxPath = Directory.GetFiles(targetDir, "*.slnx").FirstOrDefault();
             if (slnxPath is not null)

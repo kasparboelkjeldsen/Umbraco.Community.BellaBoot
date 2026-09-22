@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="{name}.Umbraco/{name}.Umbraco.csproj" />
+  <Project Path="{name}.Frontend/{name}.Frontend.esproj" />
+  <Project Path="{name}.BackofficeExtensions/{name}.BackofficeExtensions.esproj" />
+</Solution>

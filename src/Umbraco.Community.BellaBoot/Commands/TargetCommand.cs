@@ -167,29 +167,20 @@ public static class TargetCommand
             if (knownVersion is null && !isExplicitVersion)
             {
                 var tempCsproj = Directory.GetFiles(umbracoProjectDir, "*.csproj").FirstOrDefault();
-                var detected = tempCsproj is not null ? ExtractUmbracoVersion(tempCsproj) : null;
-                if (detected is not null)
+                var detected = Workspace.SafeVersionFolder(
+                    Workspace.DetectRestoredUmbracoVersion(umbracoProjectDir)
+                    ?? (tempCsproj is not null ? ExtractUmbracoVersion(tempCsproj) : null));
+                if (detected is not null && tempCsproj is not null)
                 {
                     resolvedVersion = detected;
                     finalProjectDir = Path.Combine(targetDir, "Umbraco", resolvedVersion);
                     Directory.Move(umbracoProjectDir, finalProjectDir);
-                    var movedCsproj = Path.Combine(finalProjectDir, Path.GetFileName(tempCsproj!));
+                    var movedCsproj = Path.Combine(finalProjectDir, Path.GetFileName(tempCsproj));
                     File.Move(movedCsproj, Path.Combine(finalProjectDir, $"Umbraco-{resolvedVersion}.csproj"));
                 }
             }
 
-            var (usyncCode, usyncOutput) = await AnsiConsole.Status()
-                .StartAsync("Installing uSync...", async ctx =>
-                {
-                    ctx.Spinner(Spinner.Known.Dots);
-                    return await Workspace.RunAsync("dotnet", ["add", "package", "uSync"], finalProjectDir, ct);
-                });
-
-            if (usyncCode != 0)
-            {
-                AnsiConsole.MarkupLine("[yellow]Warning:[/] uSync install failed — add manually with [grey]dotnet add package uSync[/]");
-                AnsiConsole.MarkupLine($"[grey]{usyncOutput}[/]");
-            }
+            await Workspace.InstallUsyncAsync(finalProjectDir, resolvedVersion, ct);
 
             // Add Umbraco project to solution file
             var slnxPath = Directory.GetFiles(targetDir, "*.slnx").FirstOrDefault();

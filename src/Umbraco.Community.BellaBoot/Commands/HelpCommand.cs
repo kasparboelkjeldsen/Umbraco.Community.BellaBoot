@@ -11,7 +11,7 @@ public static class HelpCommand
         command.SetAction((_) =>
         {
             AnsiConsole.Write(new FigletText("BellaBoot").Color(Color.HotPink));
-            AnsiConsole.MarkupLine("[bold]Umbraco Bellissima package scaffolding CLI[/]");
+            AnsiConsole.MarkupLine("[bold]Umbraco Bellissima package & site project scaffolding CLI[/]");
             AnsiConsole.WriteLine();
 
             var table = new Table()
@@ -22,9 +22,14 @@ public static class HelpCommand
                 .AddColumn("[bold]Key options[/]");
 
             table.AddRow(
-                "[green]new[/] [grey]<name>[/]",
+                "[green]new package[/] [grey]<name>[/]",
                 "Scaffold a new package project\n(--backend-only skips the frontend)",
                 "[grey]--output -o, --author,\n--backend-only -b[/]");
+
+            table.AddRow(
+                "[green]new project[/] [grey]<name> [[version]][/]",
+                "Scaffold a full Umbraco site project:\nsite + Vue frontend + backoffice extensions,\ncommandments migration plan, uSync",
+                "[grey]--output -o, --email,\n--password, --friendly-name[/]");
 
             table.AddRow(
                 "[green]target[/] [grey][[version]][/]",

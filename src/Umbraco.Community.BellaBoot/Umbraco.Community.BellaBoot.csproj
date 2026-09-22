@@ -9,9 +9,9 @@
 
     <!-- NuGet / dotnet tool packaging -->
     <PackageId>Umbraco.Community.BellaBoot</PackageId>
-    <Version>0.3.0</Version>
+    <Version>1.1.0</Version>
     <Authors>Kaspar Boel Kjeldsen</Authors>
-    <Description>CLI tool for scaffolding Umbraco Bellissima (v14+) packages.</Description>
+    <Description>CLI tool for scaffolding Umbraco Bellissima (v14+) packages and full Umbraco site projects.</Description>
     <PackageTags>umbraco;bellissima;cli;scaffold</PackageTags>
     <PackageProjectUrl>https://github.com/kasparboelkjeldsen/Umbraco.Community.BellaBoot</PackageProjectUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

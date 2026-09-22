@@ -44,9 +44,9 @@ public static class ListCommand
             {
                 var dir = Path.Combine(umbracoRoot, name);
                 var csproj = Directory.GetFiles(dir, "*.csproj").FirstOrDefault();
-                var cmsVersion = csproj is not null
-                    ? TargetCommand.ExtractUmbracoVersion(csproj) ?? "?"
-                    : "?";
+                var cmsVersion = Workspace.DetectRestoredUmbracoVersion(dir)
+                    ?? (csproj is not null ? TargetCommand.ExtractUmbracoVersion(csproj) : null)
+                    ?? "?";
 
                 table.AddRow(
                     $"[cyan]{name}[/]",

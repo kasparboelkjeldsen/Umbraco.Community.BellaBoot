@@ -8,6 +8,14 @@ public static class NewCommand
 {
     public static Command Build()
     {
+        var command = new Command("new", "Scaffold a new Umbraco Bellissima package or site project");
+        command.Subcommands.Add(BuildPackage());
+        command.Subcommands.Add(NewProjectCommand.Build());
+        return command;
+    }
+
+    private static Command BuildPackage()
+    {
         var nameArg = new Argument<string>("name")
         {
             Description = "Package name (e.g. MyPackage or Umbraco.Community.MyPackage)",
@@ -25,7 +33,7 @@ public static class NewCommand
             Description = "No backoffice UI — scaffold only the backend NuGet package",
         };
 
-        var command = new Command("new", "Scaffold a new Umbraco Bellissima package project");
+        var command = new Command("package", "Scaffold a new Umbraco Bellissima package project");
         command.Arguments.Add(nameArg);
         command.Options.Add(outputOpt);
         command.Options.Add(authorOpt);
@@ -214,8 +222,9 @@ public static class NewCommand
     // Helpers
     // -------------------------------------------------------------------------
 
+    // BOM-less: vite's PostCSS config lookup JSON.parses package.json and rejects a BOM
     private static void WriteFile(string dir, string filename, string content) =>
-        File.WriteAllText(Path.Combine(dir, filename), content, System.Text.Encoding.UTF8);
+        File.WriteAllText(Path.Combine(dir, filename), content, new System.Text.UTF8Encoding(false));
 
     // Dots and special chars are not valid in MSBuild property/item/target names
     private static string MsBuildSafe(string name) =>

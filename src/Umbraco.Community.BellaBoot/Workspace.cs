@@ -165,6 +165,43 @@ internal static class Workspace
     public static bool IsPrerelease(string version) =>
         version.Contains('-');
 
+    // The csproj/props may hold a floating version like "17.*" (the LTS template does this via CPM);
+    // the restore that dotnet new already ran recorded the exact version it resolved to
+    public static string? DetectRestoredUmbracoVersion(string projectDir)
+    {
+        var assetsPath = Path.Combine(projectDir, "obj", "project.assets.json");
+        if (!File.Exists(assetsPath))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(assetsPath));
+            if (!doc.RootElement.TryGetProperty("libraries", out var libraries))
+                return null;
+
+            foreach (var library in libraries.EnumerateObject())
+                if (library.Name.StartsWith("Umbraco.Cms/", StringComparison.OrdinalIgnoreCase))
+                    return library.Name["Umbraco.Cms/".Length..];
+
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // Last resort when only a floating/range version string is available: make it folder-safe ("17.*" → "17.x")
+    public static string? SafeVersionFolder(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+            return null;
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = string.Concat(version.Trim().Select(c => invalid.Contains(c) ? 'x' : c));
+        return cleaned.Length == 0 ? null : cleaned;
+    }
+
     // A prerelease Umbraco may require a .NET version the scaffolded backend doesn't
     // target yet — the nuspec's dependency groups tell us which framework it needs
     public static async Task<string?> FetchUmbracoTfmAsync(string version, CancellationToken ct)
@@ -272,6 +309,58 @@ internal static class Workspace
 
         if (AddFrameworkToBackend(backendCsproj, tfm, umbracoVersion))
             AnsiConsole.MarkupLine($"Added [cyan]{tfm}[/] to the backend for Umbraco [cyan]{umbracoVersion}[/]");
+    }
+
+    // uSync majors track Umbraco majors — the latest package on NuGet may be for a
+    // newer Umbraco than the instance, so resolve the newest version of the matching major
+    public static async Task<string?> FetchMatchingUsyncVersionAsync(string umbracoVersion, CancellationToken ct)
+    {
+        var major = Regex.Match(umbracoVersion, @"^\d+");
+        if (!major.Success)
+            return null;
+
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("BellaBoot/1.0");
+            var json = await http.GetStringAsync("https://api.nuget.org/v3-flatcontainer/usync/index.json", ct);
+
+            // The flat container lists versions in ascending semver order
+            using var doc = JsonDocument.Parse(json);
+            var matching = doc.RootElement.GetProperty("versions").EnumerateArray()
+                .Select(v => v.GetString())
+                .Where(v => v is not null && v.StartsWith($"{major.Value}.", StringComparison.Ordinal))
+                .ToList();
+
+            return matching.LastOrDefault(v => !v!.Contains('-')) ?? matching.LastOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static async Task InstallUsyncAsync(string projectDir, string umbracoVersion, CancellationToken ct)
+    {
+        var (code, output) = await AnsiConsole.Status()
+            .StartAsync("Installing uSync...", async ctx =>
+            {
+                ctx.Spinner(Spinner.Known.Dots);
+                var usyncVersion = await FetchMatchingUsyncVersionAsync(umbracoVersion, ct);
+                if (usyncVersion is not null)
+                    ctx.Status($"Installing uSync {usyncVersion}...");
+
+                string[] args = usyncVersion is null
+                    ? ["add", "package", "uSync"]
+                    : ["add", "package", "uSync", "--version", usyncVersion];
+                return await RunAsync("dotnet", args, projectDir, ct);
+            });
+
+        if (code != 0)
+        {
+            AnsiConsole.MarkupLine("[yellow]Warning:[/] uSync install failed — add manually with [grey]dotnet add package uSync[/]");
+            AnsiConsole.MarkupLine($"[grey]{output}[/]");
+        }
     }
 
     public static (string fileName, string[] args) NpmCommand(string[] npmArgs) =>

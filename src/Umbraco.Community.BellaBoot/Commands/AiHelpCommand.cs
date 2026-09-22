@@ -6,12 +6,12 @@ namespace Umbraco.Community.BellaBoot.Commands;
 public static class AiHelpCommand
 {
     private const string Text = """
-        BellaBoot — Umbraco Bellissima (v14+) package scaffolding CLI
+        BellaBoot — Umbraco Bellissima (v14+) package & site project scaffolding CLI
         dotnet tool install -g Umbraco.Community.BellaBoot
 
         COMMANDS
 
-        bellaboot new <name> [--output|-o <dir>] [--author <name>] [--backend-only|-b]
+        bellaboot new package <name> [--output|-o <dir>] [--author <name>] [--backend-only|-b]
           Creates <name>.slnx, <name>.Backend/, <name>.Extension/, AGENTS.md and CLAUDE.md.
           --backend-only skips the Extension entirely: no ui/, no BuildExtension npm hook,
           no example controller/swagger — just the composer, an example service, and the
@@ -28,9 +28,47 @@ public static class AiHelpCommand
             SWAGGER_URL env var. Set OUT_DIR env var to redirect vite output to a live
             Umbraco wwwroot (used by dev command).
 
+        bellaboot new project <name> [version] [--output|-o <dir>] [--email] [--password] [--friendly-name]
+          Scaffolds a full Umbraco site solution (agency base for client projects) in <Name>/.
+          The name is normalized to a valid namespace (my-project -> My.Project). Version is
+          Latest (default), LTS or a semver string. Creates:
+            <Name>.slnx, AGENTS.md, CLAUDE.md, UMBRACO-RULES.md (the ten project rules)
+            .mcp.json               Umbraco MCP server (@umbraco-cms/mcp-dev pinned to the CMS
+              major, base URL baked from launchSettings, override via UMBRACO_MCP_URL). Works
+              with zero setup: on first boot in Development/Local a McpApiUserHandler creates
+              an admin API user MCPUSER (client id umbraco-back-office-mcp-local-only) with a
+              committed local-only secret; on any other environment the handler DELETES that
+              user if present. .gitleaksignore documents why the secret is committable.
+            AGENTS.md also prescribes the block rendering pattern: one ViewComponent per block
+              (adapter partial maps block content -> plain model -> Component.InvokeAsync;
+              markup in Views/Shared/Components/<Name>/Default.cshtml) so components render
+              and test without Umbraco.
+            <Name>.Umbraco/               dotnet new umbraco (IDEDevelopment mode: appsettings.json
+              is Production/Nothing/UseHttps, appsettings.Development.json is Development +
+              SourceCodeAuto), SQLite dev database, unattended install, uSync pinned to the
+              matching major. ModelsBuilder writes to Models/ModelsBuilder with namespace
+              <Name>.Umbraco.Models. Ships a package migration plan ("the UmbraCommandments"):
+              six document type folders (Pages, Blocks, Compositions, Data, Repositories,
+              Repository Items), a siteRoot document type (Repositories folder, icon-globe,
+              allowed at root), a published WWW content node at the root, and organizes all
+              data types into /Umbraco/<editorAlias> or /Custom/<editorAlias> folders. A
+              DataTypeSaved notification handler keeps organizing data types saved at the root.
+            <Name>.Frontend/              MVC-first frontend: Tailwind 4 (site.css scans BOTH
+              <Name>.Umbraco/Views/**/*.cshtml and the Vue sources via @source) + Vue 3 for
+              sprinkled interactivity. Every src/components/*.ce.vue is auto-registered as a
+              custom element <{el}-kebab-name> for direct use in Razor views. npm run build|watch
+              outputs site.css + main.js to <Name>.Umbraco/wwwroot/dist
+              (link ~/dist/site.css, script ~/dist/main.js).
+            <Name>.BackofficeExtensions/  TypeScript + Vite, @umbraco-cms/backoffice pinned to
+              the CMS major (^<major>.0.0). Single entry point src/index.ts registers manifests;
+              npm run build|watch outputs to <Name>.Umbraco/App_Plugins/<namelower>.extensions.
+          Note: target/nuget/dev/generate/list are package-workflow commands and do not apply
+          to site projects — use dotnet run + npm run watch directly.
+
         bellaboot target [version] [--output|-o <dir>] [--models-mode|-mm <mode>]
           Installs Umbraco.Templates pinned to the requested version (resolves Latest from
-          releases.umbraco.com), installs Umbraco to Umbraco/<version>/ with uSync, adds a
+          releases.umbraco.com), installs Umbraco to Umbraco/<version>/ with uSync (latest
+          uSync of the matching Umbraco major, resolved from NuGet), adds a
           ProjectReference to the backend, and adds the project to the solution in /Umbraco/.
           Umbraco project is named Umbraco-<version>. When the version is a prerelease
           (e.g. 19.0.0-rc), the Umbraco.Cms nuspec on NuGet is inspected for its required
