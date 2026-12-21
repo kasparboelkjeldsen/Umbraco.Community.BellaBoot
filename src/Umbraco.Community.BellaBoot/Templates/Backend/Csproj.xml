@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net10.0</TargetFrameworks>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>{name}</PackageId>
@@ -25,9 +25,12 @@
     <Folder Include="Helpers\" />
   </ItemGroup>
 
-  <!-- Umbraco 17/18 on .NET 10. Targeting a prerelease Umbraco with bellaboot adds its framework automatically. -->
+  <!-- Umbraco 17.5–18 run on .NET 10, Umbraco 19 on .NET 11. Targeting a newer Umbraco with bellaboot adds its framework automatically. -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
-    <PackageReference Include="Umbraco.Cms" Version="[17.0.0,19.0.0)" />
+    <PackageReference Include="Umbraco.Cms" Version="[17.5.0,19.0.0)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <PackageReference Include="Umbraco.Cms" Version="[19.0.0,20.0.0)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -39,7 +42,7 @@
   </ItemGroup>
 
 <!--#frontend-->
-  <!-- Skipped during `bellaboot dev`, where vite watch builds the extension instead -->
+  <!-- Skipped when BELLABOOT_DEV=true: `npm run watch` (with OUT_DIR) builds the extension into the running instance instead -->
   <Target Name="BuildExtension" AfterTargets="Build" Condition="'$(BELLABOOT_DEV)' != 'true'">
     <Exec Command="npm run build" WorkingDirectory="$(MSBuildProjectDirectory)\..\{name}.Extension" />
   </Target>

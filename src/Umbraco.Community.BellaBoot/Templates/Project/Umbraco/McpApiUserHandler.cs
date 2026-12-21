@@ -11,8 +11,10 @@ namespace {name}.Umbraco.Notifications;
 
 // Provisions a local-only API user ("MCPUSER") so every developer who pulls the project
 // has a working Umbraco MCP server (.mcp.json) with zero setup. The client secret is
-// deliberately committed: it is only ever valid in Development/Local environments.
-// Hardening: on any OTHER environment this handler removes the user if it exists
+// deliberately committed: it is only ever valid on a developer machine — Development/Local
+// environment AND not hosted. Umbraco Cloud's own "Development" environment runs as
+// ASPNETCORE_ENVIRONMENT=Development on a public URL, so the environment name alone is not enough.
+// Hardening: everywhere else this handler removes the user if it exists
 // (covers dev databases that get copied to staging/production) — deleted when possible,
 // disabled when Umbraco refuses (login history), credentials revoked either way.
 public class McpApiUserHandler(
@@ -26,26 +28,42 @@ public class McpApiUserHandler(
     public const string ClientId = "umbraco-back-office-mcp-local-only";
     public const string ClientSecret = "mcp-local-dev-secret-b3ll4b00t-not-a-real-secret"; // gitleaks:allow — local/dev only, see .gitleaksignore
 
+    // A dev convenience must never take the site down: on a brand-new database Umbraco's own
+    // OpenIddict tables may not exist yet at this point — log, and the next boot provisions it
     public async Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken)
     {
         if (runtimeState.Level != RuntimeLevel.Run)
             return;
 
-        var isLocal = hostEnvironment.IsDevelopment() || hostEnvironment.IsEnvironment("Local");
+        try
+        {
+            await ProvisionAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "MCP API user provisioning skipped this boot — it is retried on the next start.");
+        }
+    }
+
+    private async Task ProvisionAsync()
+    {
+
+        var isLocal = (hostEnvironment.IsDevelopment() || hostEnvironment.IsEnvironment("Local")) && !IsHosted();
         var existingUser = await clientCredentialsManager.FindUserAsync(ClientId);
 
         if (!isLocal)
         {
             if (existingUser is not null)
             {
+                // Revoking the credentials is what actually cuts off MCP token grants — and it must
+                // happen first: the revoke looks the user up by key, which fails once it is deleted
+                await clientCredentialsManager.DeleteAsync(existingUser.Key, ClientId);
+
                 var deleteStatus = await userService.DeleteAsync(Constants.Security.SuperUserKey, existingUser.Key);
                 if (deleteStatus != UserOperationStatus.Success)
                     await userService.DisableAsync(Constants.Security.SuperUserKey, new HashSet<Guid> { existingUser.Key });
 
-                // Revoking the credentials is what actually cuts off MCP token grants
-                await clientCredentialsManager.DeleteAsync(existingUser.Key, ClientId);
-
-                logger.LogWarning("Removed local-only MCP API user (client id {ClientId}, delete: {Status}) — this environment is {Environment}, not Development/Local.", ClientId, deleteStatus, hostEnvironment.EnvironmentName);
+                logger.LogWarning("Removed local-only MCP API user (client id {ClientId}, delete: {Status}) — this is not a local machine (environment {Environment}, hosted: {Hosted}).", ClientId, deleteStatus, hostEnvironment.EnvironmentName, IsHosted());
             }
             return;
         }
@@ -89,4 +107,9 @@ public class McpApiUserHandler(
         else
             logger.LogWarning("MCP API user created but client credentials failed: {Status}", saveAttempt.Result);
     }
+
+    // Azure App Service (Umbraco Cloud), Azure Container Apps and Kubernetes all set these
+    private static bool IsHosted() =>
+        new[] { "WEBSITE_INSTANCE_ID", "WEBSITE_SITE_NAME", "CONTAINER_APP_NAME", "KUBERNETES_SERVICE_HOST" }
+            .Any(name => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)));
 }

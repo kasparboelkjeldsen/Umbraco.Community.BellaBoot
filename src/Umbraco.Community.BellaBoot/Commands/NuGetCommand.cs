@@ -12,7 +12,7 @@ public static class NuGetCommand
     {
         var versionArg = new Argument<string?>("version")
         {
-            Description = "Umbraco version to target: Latest, LTS, or a semver string (e.g. 17.3.4)",
+            Description = "Umbraco version (17.5+): Latest, LTS, a major (19), a minor (17.8) or exact (17.8.2). Omit to pick from a list",
             Arity = ArgumentArity.ZeroOrOne,
         };
         var outputOpt = new Option<string?>("--output", "-o")
@@ -68,40 +68,15 @@ public static class NuGetCommand
                 return 1;
             }
 
-            // Resolve Umbraco version
-            string versionSelection;
-            if (!string.IsNullOrEmpty(versionInput))
-            {
-                versionSelection = versionInput;
-            }
-            else
-            {
-                var choice = AnsiConsole.Prompt(
-                    new SelectionPrompt<string>()
-                        .Title("Which [bold]Umbraco version[/] do you want to target?")
-                        .AddChoices("Latest", "LTS", "Enter a version number"));
+            var choice = await UmbracoReleases.ChooseAsync(versionInput, ct);
+            if (choice is null)
+                return 1;
 
-                versionSelection = choice == "Enter a version number"
-                    ? AnsiConsole.Ask<string>("Version number [grey](e.g. 17.3.4)[/]:")
-                    : choice;
-            }
-
+            var versionSelection = choice.Selection;
+            var knownVersion = choice.Version;
             bool isExplicitVersion = versionSelection is not ("Latest" or "LTS");
 
-            string? knownVersion = isExplicitVersion ? versionSelection : null;
-            if (versionSelection == "Latest")
-            {
-                var fetched = await AnsiConsole.Status()
-                    .StartAsync("Checking latest release...", async ctx =>
-                    {
-                        ctx.Spinner(Spinner.Known.Dots);
-                        return await TargetCommand.FetchLatestVersionAsync(ct);
-                    });
-                if (fetched is not null)
-                    knownVersion = fetched;
-            }
-
-            // A prerelease Umbraco may need a newer framework in the package before packing
+            // The target Umbraco may need a framework the package does not build for yet (e.g. net11.0 for 19)
             if (knownVersion is not null)
                 await Workspace.EnsureBackendFrameworkAsync(backendCsproj, knownVersion, ct);
 

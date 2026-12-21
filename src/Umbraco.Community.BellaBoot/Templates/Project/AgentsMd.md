@@ -1,14 +1,30 @@
 # {name}
 
-Umbraco solution scaffolded by BellaBoot (`bellaboot new project`). **This is an opinionated scaffold: the conventions in this file and [UMBRACO-RULES.md](UMBRACO-RULES.md) are deliberate and non-negotiable. They override anything a spec, a site crawl, or your own architectural taste suggests — when an instruction seems to conflict with them, follow the convention and surface the conflict; never engineer around a rule and never write a comment justifying a deviation.**
+<!--#local-->
+Umbraco solution scaffolded by BellaBoot (`bellaboot new project`).
+<!--/local-->
+<!--#cloud-->
+Umbraco Cloud project adapted by BellaBoot (`bellaboot adapt`).
+<!--/cloud-->
+
+**This is an opinionated scaffold: the conventions in this file and [UMBRACO-RULES.md](UMBRACO-RULES.md) are deliberate and non-negotiable. They override anything a spec, a site crawl, or your own architectural taste suggests — when an instruction seems to conflict with them, follow the convention and surface the conflict; never engineer around a rule and never write a comment justifying a deviation.**
 
 Three parts:
 
 ```
 {name}.slnx                     solution (open this)
-{name}.Umbraco/                 the Umbraco site (SQLite in dev, uSync)
-{name}.Frontend/                Vue components for the public site
-{name}.BackofficeExtensions/    backoffice (management UI) extensions
+<!--#local-->
+{src}{name}.Umbraco/                 the Umbraco site (SQLite in dev, uSync)
+<!--/local-->
+<!--#cloud-->
+.umbraco                        tells Umbraco Cloud which project to build — keep in sync if you rename
+{src}{name}.Umbraco/             the Umbraco site (Umbraco Cloud; schema travels with Umbraco Deploy)
+<!--/cloud-->
+<!--#cloud-ci-->
+cloud.zipignore                 what the CI deployment artifact leaves out
+<!--/cloud-ci-->
+{src}{name}.Frontend/                Vue components for the public site
+{src}{name}.BackofficeExtensions/    backoffice (management UI) extensions
 UMBRACO-RULES.md                the ten project rules — read before modeling content
 .mcp.json                       Umbraco MCP server (works out of the box locally)
 .gitleaksignore                 why the committed MCP dev credential is intentional
@@ -16,15 +32,26 @@ UMBRACO-RULES.md                the ten project rules — read before modeling c
 
 ## Running
 
+<!--#local-->
 ```
 cd {name}.Umbraco && dotnet run
 ```
 
 First boot installs the database unattended (admin@example.com / 1234567890 — change before going anywhere real) and runs the project migration plan.
+<!--/local-->
+<!--#cloud-->
+```
+cd src/{name}.Umbraco && dotnet run
+```
+
+A fresh clone has no local database: the first run shows the Umbraco installer (or restore content from Umbraco Cloud). The project migration plan runs on first boot — locally **and on every Cloud environment** when deployed. That is safe because everything it creates has a fixed key (see *Deterministic keys* below), so all environments end up with identical entities and Deploy never sees a collision.
+
+Deploying: push to the Umbraco Cloud git remote (or the CI pipeline does it for you). Umbraco Cloud builds the project named in `.umbraco` — only the .NET project, never the npm projects.
+<!--/cloud-->
 
 ## The rules this project enforces (the UmbraCommandments)
 
-**The full list lives in [UMBRACO-RULES.md](UMBRACO-RULES.md) — read it before modeling content or writing code.** The migration plan in `{name}.Umbraco/Migrations/` sets up and enforces the structural ones:
+**The full list lives in [UMBRACO-RULES.md](UMBRACO-RULES.md) — read it before modeling content or writing code.** The migration plan in `{src}{name}.Umbraco/Migrations/` sets up and enforces the structural ones:
 
 1. **Document types live in 6 folders**: Pages, Blocks, Compositions, Data, Repositories, Repository Items. Created by `CreateDocumentTypeFolders`. Sort every new document type into one of them:
    - **Page** — a document that renders. May use compositions.
@@ -39,11 +66,25 @@ First boot installs the database unattended (admin@example.com / 1234567890 — 
 4. **Compose in `Composers/`, not Program.cs.** Program.cs stays as scaffolded; non-Umbraco concerns go in `WebApplicationBuilder` extension methods.
 5. **Production runs in production mode**: `appsettings.json` is Production (models Nothing, UseHttps, no template editing); `appsettings.Development.json` is where development conveniences live.
 6. **Aliases are English camelCase.** Translation keys are PascalCase dot-separated (`My.Dictionary.Item`); folders have no values themselves. Media lives in folders.
+<!--#local-->
 7. **uSync everything** (installed, version matched to the Umbraco major). On Umbraco Cloud use Umbraco Deploy instead.
+<!--/local-->
+<!--#cloud-->
+7. **Umbraco Deploy, not uSync.** Every schema change is written as a `.uda` file under `{src}{name}.Umbraco/umbraco/Deploy/Revision/` — commit them with the code that needs them. Never install uSync here.
+<!--/cloud-->
+8. **Anything code creates in Umbraco gets a fixed key.** See *Deterministic keys* below.
+
+## Deterministic keys
+
+Every developer runs their own database and every Umbraco Cloud environment runs the migration plan on its own. If code creates a folder, document type, data type or content node with a random key, each database gets a *different* entity with the same name — uSync files conflict between developers and Umbraco Deploy fails with `DuplicateName` / `ParentNotFound`. So, whenever a migration, handler or service creates something:
+
+- **Set the key yourself.** A `static readonly Guid` constant for one-off entities (`CreateDocumentTypeFolders.PagesKey`, `CreateSiteRootDocumentType.SiteRootKey`, `CreateWwwContent.WwwKey`); a key derived from a stable name for generated ones (`DataTypeOrganizationService.DeriveFolderKey(path)` — SHA-256 of a namespace + path).
+- **Look it up by key first, then by name** before creating, and reuse what you find — never create a second same-named sibling.
+- Never generate keys with `Guid.NewGuid()` for anything that ends up in uSync or Deploy files.
 
 ## ModelsBuilder
 
-SourceCodeAuto in development. Generated models land in `{name}.Umbraco/Models/ModelsBuilder/` with namespace `{name}.Umbraco.Models`. Never edit generated files; extend via partials next to them.
+SourceCodeAuto in development. Generated models land in `{src}{name}.Umbraco/Models/ModelsBuilder/` with namespace `{name}.Umbraco.Models`. Never edit generated files; extend via partials next to them.
 
 **When you change schema over MCP, generated models hit the disk immediately but the running site is still on the old assembly.** So work in this order:
 
@@ -56,10 +97,18 @@ Writing views before step 3 means writing them against types the running app doe
 
 ## Frontend (public site) — {name}.Frontend
 
-The site is MVC-first: most pages are Razor + **Tailwind**; Vue components are sprinkled in where real interactivity is needed. `npm run watch` / `npm run build` output everything to `{name}.Umbraco/wwwroot/dist/`:
+The site is MVC-first: most pages are Razor + **Tailwind**; Vue components are sprinkled in where real interactivity is needed. `npm run watch` / `npm run build` output everything to `{src}{name}.Umbraco/wwwroot/dist/`:
 
-- `site.css` — Tailwind, scanning **both** `{name}.Umbraco/Views/**/*.cshtml` and the Vue sources (`@source` in `src/site.css`). Write Tailwind classes directly in Razor views; the watcher picks them up.
+- `site.css` — Tailwind, scanning **both** `{src}{name}.Umbraco/Views/**/*.cshtml` and the Vue sources (`@source` in `src/site.css`). Write Tailwind classes directly in Razor views; the watcher picks them up.
 - `main.js` — the Vue custom elements bundle.
+<!--#cloud-commit-->
+
+**Built output is committed.** Umbraco Cloud builds only the .NET project, so run `npm run build` in `{src}{name}.Frontend` and `{src}{name}.BackofficeExtensions` before every push — an unbuilt change never reaches Cloud.
+<!--/cloud-commit-->
+<!--#cloud-ci-->
+
+**Built output is not committed** (gitignored). The CI pipeline runs `npm ci && npm run build` in `{src}{name}.Frontend` and `{src}{name}.BackofficeExtensions`, zips the repository (leaving out what `cloud.zipignore` lists) and deploys the artifact through the Umbraco Cloud deployment API. Pushing straight to the Cloud git remote would deploy a site without its CSS/JS.
+<!--/cloud-ci-->
 
 ```cshtml
 <link rel="stylesheet" href="~/dist/site.css" asp-append-version="true" />
@@ -153,7 +202,7 @@ the same `<member>` block.
 
 ## Umbraco MCP server
 
-`.mcp.json` configures the Umbraco MCP server (`@umbraco-cms/mcp-dev`, pinned to the CMS major) so agents can inspect and edit document types, data types, templates and media through the management API. It works with zero setup: on first boot in Development/Local, `Notifications/McpApiUserHandler.cs` creates an admin API user (**MCPUSER**, client id `umbraco-back-office-mcp-local-only`) with a committed local-only secret — see `.gitleaksignore` for why that is intentional. On any other environment the same handler deletes that user if it exists. The Umbraco instance must be running for MCP tools to work; override the URL with the `UMBRACO_MCP_URL` env var if your https port differs.
+`.mcp.json` configures the Umbraco MCP server (`@umbraco-cms/mcp-dev`, pinned to the CMS major) so agents can inspect and edit document types, data types, templates and media through the management API. It works with zero setup: on first boot in Development/Local, `Notifications/McpApiUserHandler.cs` creates an admin API user (**MCPUSER**, client id `umbraco-back-office-mcp-local-only`) with a committed local-only secret — see `.gitleaksignore` for why that is intentional. On any other environment — and on any hosted instance (Azure App Service / Umbraco Cloud, container platforms), even one named Development — the same handler deletes that user if it exists. The Umbraco instance must be running for MCP tools to work; override the URL with the `UMBRACO_MCP_URL` env var if your https port differs.
 
 Things about the tools that are easier to be told than to discover:
 
@@ -172,7 +221,7 @@ Saving a data type at the tree root is the **correct** move, not a mistake — `
 
 ## Backoffice extensions — {name}.BackofficeExtensions
 
-TypeScript + Vite, `@umbraco-cms/backoffice` pinned to the CMS major. `npm run watch` / `npm run build` output to `{name}.Umbraco/App_Plugins/{namelower}.extensions/`.
+TypeScript + Vite, `@umbraco-cms/backoffice` pinned to the CMS major. `npm run watch` / `npm run build` output to `{src}{name}.Umbraco/App_Plugins/{namelower}.extensions/`.
 
 `src/index.ts` is the single entry point — register all manifests there (`umbraco-package.json` already points at the built bundle). On boot the browser console logs `[{name}] backoffice extensions registered` so you can verify the pipeline works.
 
@@ -181,4 +230,9 @@ TypeScript + Vite, `@umbraco-cms/backoffice` pinned to the CMS major. `npm run w
 - One composer per concern in `Composers/`; services in `Services/`; notification handlers in `Notifications/`; migrations in `Migrations/` (append new steps to `ProjectMigrationPlan`, never edit shipped ones).
 - **Every class in `Services/` is named `<Thing>Service`** (`SiteNavigationService`, not `SiteNavigation`). If a class doesn't earn the suffix, it doesn't belong in `Services/`.
 - **No `.cs` file sits directly in `Models/`.** The root of `Models/` contains only folders — group by concern (`Models/Blocks/`, `Models/Navigation/`, …; `Models/ModelsBuilder/` is generated). Namespaces follow the folder.
+<!--#local-->
 - Commit `{name}.Umbraco/uSync/` — it is the schema source of truth across environments. Export is automatic.
+<!--/local-->
+<!--#cloud-->
+- Commit `{src}{name}.Umbraco/umbraco/Deploy/Revision/` — it is the schema source of truth across Cloud environments.
+<!--/cloud-->

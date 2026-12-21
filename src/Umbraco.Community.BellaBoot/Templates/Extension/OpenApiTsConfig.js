@@ -1,6 +1,6 @@
 import { defineConfig } from '@hey-api/openapi-ts';
 
-// SWAGGER_URL is set automatically by `bellaboot generate` and `bellaboot dev`.
+// SWAGGER_URL is set automatically by `bellaboot generate`.
 // For manual runs, replace the fallback with your running instance's swagger URL.
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 

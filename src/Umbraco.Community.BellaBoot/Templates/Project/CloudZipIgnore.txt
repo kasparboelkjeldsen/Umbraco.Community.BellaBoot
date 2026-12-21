@@ -1,0 +1,11 @@
+# Excluded from the CI deployment artifact (zip -x@ patterns, same idea as .gitignore).
+# Umbraco Cloud restores/builds/publishes the .NET project itself — ship sources and built frontend assets only.
+**/[Bb]in/*
+**/[Oo]bj/*
+**/node_modules/*
+**/umbraco/Data/*
+**/umbraco/Logs/*
+**/.vs/*
+**/.bellaboot/*
+.DS_Store
+cloud.zipignore

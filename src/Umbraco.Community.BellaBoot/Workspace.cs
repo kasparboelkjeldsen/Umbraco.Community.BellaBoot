@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -104,8 +103,49 @@ internal static class Workspace
         }
     }
 
-    public static string SwaggerUrl(string baseUrl, string packageName) =>
-        $"{baseUrl.TrimEnd('/')}/umbraco/swagger/{packageName}-api-v1/swagger.json";
+    // Umbraco 19 serves package documents via Microsoft.AspNetCore.OpenApi at /umbraco/openapi/<doc>.json;
+    // 17.5–18 serve them through Swashbuckle at /umbraco/swagger/<doc>/swagger.json
+    public static string[] SwaggerUrlCandidates(string baseUrl, string packageName)
+    {
+        var root = baseUrl.TrimEnd('/');
+        return
+        [
+            $"{root}/umbraco/openapi/{packageName}-api-v1.json",
+            $"{root}/umbraco/swagger/{packageName}-api-v1/swagger.json",
+        ];
+    }
+
+    // The first candidate that answers 200 wins; null when the instance isn't reachable or has no such document
+    public static async Task<(string url, string spec)?> FetchSwaggerAsync(
+        HttpClient http, string baseUrl, string packageName, int attempts, TimeSpan delay, CancellationToken ct)
+    {
+        for (var i = 0; i < attempts; i++)
+        {
+            foreach (var url in SwaggerUrlCandidates(baseUrl, packageName))
+            {
+                try
+                {
+                    using var response = await http.GetAsync(url, ct);
+                    if (response.IsSuccessStatusCode)
+                        return (url, await response.Content.ReadAsStringAsync(ct));
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return null;
+                }
+                catch
+                {
+                }
+            }
+
+            if (i < attempts - 1)
+            {
+                try { await Task.Delay(delay, ct); }
+                catch (OperationCanceledException) { return null; }
+            }
+        }
+        return null;
+    }
 
     // Local dev instances use self-signed certificates
     public static HttpClient CreateLocalhostClient(TimeSpan timeout) =>
@@ -114,53 +154,6 @@ internal static class Workspace
             ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
         })
         { Timeout = timeout };
-
-    public static async Task<string?> FetchWithRetryAsync(
-        HttpClient http, string url, int attempts, TimeSpan delay, CancellationToken ct)
-    {
-        for (var i = 0; i < attempts; i++)
-        {
-            if (ct.IsCancellationRequested)
-                return null;
-            try
-            {
-                return await http.GetStringAsync(url, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return null;
-            }
-            catch
-            {
-                if (i < attempts - 1)
-                {
-                    try { await Task.Delay(delay, ct); }
-                    catch (OperationCanceledException) { return null; }
-                }
-            }
-        }
-        return null;
-    }
-
-    public static string Sha256(string content) =>
-        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
-
-    // Last generated swagger hash, persisted so dev sessions only regenerate on real contract changes
-    public static string? ReadSwaggerHash(string targetDir)
-    {
-        var path = SwaggerHashPath(targetDir);
-        return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
-    }
-
-    public static void WriteSwaggerHash(string targetDir, string hash)
-    {
-        var path = SwaggerHashPath(targetDir);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, hash);
-    }
-
-    private static string SwaggerHashPath(string targetDir) =>
-        Path.Combine(targetDir, ".bellaboot", "swagger.hash");
 
     public static bool IsPrerelease(string version) =>
         version.Contains('-');
@@ -269,12 +262,14 @@ internal static class Workspace
             .Any(g => (g.Attribute("Condition")?.Value ?? "").Contains($"'{tfm}'"));
         if (!hasGroup)
         {
+            // A stable target opens the whole major; a prerelease pins its own floor
             var major = int.Parse(umbracoVersion.Split('.')[0]);
+            var floor = IsPrerelease(umbracoVersion) ? umbracoVersion : $"{major}.0.0";
             doc.Root!.Add(new XElement("ItemGroup",
                 new XAttribute("Condition", $"'$(TargetFramework)' == '{tfm}'"),
                 new XElement("PackageReference",
                     new XAttribute("Include", "Umbraco.Cms"),
-                    new XAttribute("Version", $"[{umbracoVersion},{major + 1}.0.0)"))));
+                    new XAttribute("Version", $"[{floor},{major + 1}.0.0)"))));
             changed = true;
         }
 
@@ -288,10 +283,11 @@ internal static class Workspace
         return changed;
     }
 
-    // For prerelease Umbraco targets: make sure the backend targets the framework that release needs
+    // Make sure the backend builds for the framework the target Umbraco needs — prereleases of a new
+    // major, and packages scaffolded before that major existed (net10-only scaffolds targeting 19 → net11.0)
     public static async Task EnsureBackendFrameworkAsync(string? backendCsproj, string umbracoVersion, CancellationToken ct)
     {
-        if (backendCsproj is null || !IsPrerelease(umbracoVersion))
+        if (backendCsproj is null)
             return;
 
         var tfm = await AnsiConsole.Status()
