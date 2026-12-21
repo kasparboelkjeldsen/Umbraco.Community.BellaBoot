@@ -110,6 +110,32 @@ public class ProjectConnectionTests : IDisposable
     }
 
     [Fact]
+    public void A_dotenv_file_cannot_redirect_a_secret_from_the_environment()
+    {
+        _env.Set("UMBRACO_CLIENT_ID", "env-id");
+        _env.Set("UMBRACO_CLIENT_SECRET", "env-secret");
+        File.WriteAllText(Path.Combine(_root, ".env"), "UMBRACO_BASE_URL=https://other.example");
+
+        var e = Assert.Throws<CliException>(() => ConnectionResolver.Resolve(Parse()));
+        Assert.Contains(".env", e.Message);
+        Assert.Equal("https://chosen.example", ConnectionResolver.Resolve(Parse("--url", "https://chosen.example")).BaseUrl);
+    }
+
+    [Fact]
+    public void A_dotenv_file_only_relaxes_tls_for_its_own_credentials()
+    {
+        SaveProfile("active", active: true);
+        File.WriteAllText(Path.Combine(_root, ".env"), "NODE_TLS_REJECT_UNAUTHORIZED=0");
+        Assert.False(ConnectionResolver.Resolve(Parse()).Insecure);
+
+        File.WriteAllText(Path.Combine(_root, ".env"),
+            "NODE_TLS_REJECT_UNAUTHORIZED=0\nUMBRACO_BASE_URL=https://own.example\nUMBRACO_CLIENT_ID=own-id\nUMBRACO_CLIENT_SECRET=own-secret");
+        var own = ConnectionResolver.Resolve(Parse());
+        Assert.Equal("own-secret", own.ClientSecret);
+        Assert.True(own.Insecure);
+    }
+
+    [Fact]
     public void Project_beats_the_active_profile_and_is_reported()
     {
         CreateSite("Acme.Umbraco");

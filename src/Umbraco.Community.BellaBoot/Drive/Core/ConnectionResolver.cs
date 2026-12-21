@@ -10,6 +10,8 @@ namespace Umbraco.Community.BellaBoot.Drive.Core;
 ///   &gt; inside a BellaBoot site project: its local MCPUSER credentials + launchSettings https URL (ProjectConnection)
 ///   &gt; the active profile.
 /// Also reads a ".env" file in the current directory for the UMBRACO_* names if the env vars are unset.
+/// That file may sit in a cloned repo, so it only ever steers the credentials it brings itself: it cannot
+/// point a secret from the environment or a profile at another URL, nor turn off TLS validation for one.
 /// Insecure = --insecure || profile.Insecure || host is localhost/127.0.0.1/*.local || env NODE_TLS_REJECT_UNAUTHORIZED=0.
 /// Throws CliException(ExitCodes.Usage) naming what is missing and how to fix it (bellaboot drive login ...).
 /// </summary>
@@ -18,12 +20,9 @@ public static class ConnectionResolver
     public static ConnectionSettings Resolve(ParseResult parseResult)
     {
         var dotEnv = ReadDotEnv(Path.Combine(Directory.GetCurrentDirectory(), ".env"));
-        string? Env(string name)
-        {
-            var v = Environment.GetEnvironmentVariable(name);
-            if (string.IsNullOrWhiteSpace(v)) dotEnv.TryGetValue(name, out v);
-            return string.IsNullOrWhiteSpace(v) ? null : v.Trim();
-        }
+        string? ProcessEnv(string name) => Clean(Environment.GetEnvironmentVariable(name));
+        string? FileEnv(string name) => Clean(dotEnv.GetValueOrDefault(name));
+        string? Env(string name) => ProcessEnv(name) ?? FileEnv(name);
 
         // --- profile -------------------------------------------------------------------
         var explicitProfile = Get(parseResult, GlobalOptions.Profile);
@@ -67,22 +66,28 @@ public static class ConnectionResolver
         // An explicit --profile is a deliberate choice: it beats UMBRACO_* env vars / .env
         // (otherwise running inside a site repo with a .env would silently override it).
         var profileBeatsEnv = !string.IsNullOrWhiteSpace(explicitProfile);
-        var usedProfile = false;
-        var usedProject = false;
-        string? Pick(string? flag, string envName, string? fromProfile, string? fromProject)
+        (string? Value, Source From) Pick(string? flag, string envName, string? fromProfile, string? fromProject)
         {
-            if (!string.IsNullOrWhiteSpace(flag)) return flag.Trim();
-            if (profileBeatsEnv && !string.IsNullOrWhiteSpace(fromProfile)) { usedProfile = true; return fromProfile.Trim(); }
-            var env = Env(envName);
-            if (env is not null) return env;
-            if (fromProject is not null) { usedProject = true; return fromProject; }
-            if (!string.IsNullOrWhiteSpace(fromProfile)) { usedProfile = true; return fromProfile.Trim(); }
-            return null;
+            if (!string.IsNullOrWhiteSpace(flag)) return (flag.Trim(), Source.Flag);
+            if (profileBeatsEnv && !string.IsNullOrWhiteSpace(fromProfile)) return (fromProfile.Trim(), Source.Profile);
+            if (ProcessEnv(envName) is { } env) return (env, Source.Environment);
+            if (FileEnv(envName) is { } file) return (file, Source.DotEnv);
+            if (fromProject is not null) return (fromProject, Source.Project);
+            if (!string.IsNullOrWhiteSpace(fromProfile)) return (fromProfile.Trim(), Source.Profile);
+            return (null, Source.None);
         }
 
-        var url = Pick(Get(parseResult, GlobalOptions.Url), "UMBRACO_BASE_URL", profile?.BaseUrl, project?.BaseUrl);
-        var clientId = Pick(Get(parseResult, GlobalOptions.ClientId), "UMBRACO_CLIENT_ID", profile?.ClientId, project is null ? null : ProjectConnection.ClientId);
-        var secret = Pick(Get(parseResult, GlobalOptions.ClientSecret), "UMBRACO_CLIENT_SECRET", profile?.ClientSecret, project is null ? null : ProjectConnection.ClientSecret);
+        var (url, urlFrom) = Pick(Get(parseResult, GlobalOptions.Url), "UMBRACO_BASE_URL", profile?.BaseUrl, project?.BaseUrl);
+        var (clientId, clientIdFrom) = Pick(Get(parseResult, GlobalOptions.ClientId), "UMBRACO_CLIENT_ID", profile?.ClientId, project is null ? null : ProjectConnection.ClientId);
+        var (secret, secretFrom) = Pick(Get(parseResult, GlobalOptions.ClientSecret), "UMBRACO_CLIENT_SECRET", profile?.ClientSecret, project is null ? null : ProjectConnection.ClientSecret);
+        Source[] used = [urlFrom, clientIdFrom, secretFrom];
+        var usedProfile = used.Contains(Source.Profile);
+        var usedProject = used.Contains(Source.Project);
+
+        if (urlFrom == Source.DotEnv && secretFrom == Source.Environment)
+            throw new CliException(ExitCodes.Usage,
+                "UMBRACO_BASE_URL comes from ./.env but UMBRACO_CLIENT_SECRET comes from your environment. " +
+                "A .env file may not choose where that secret is sent: set UMBRACO_BASE_URL in the environment or pass --url.");
 
         var missing = new List<string>();
         if (url is null) missing.Add("base URL (--url or UMBRACO_BASE_URL)");
@@ -104,11 +109,16 @@ public static class ConnectionResolver
         var insecure = Get(parseResult, GlobalOptions.Insecure)
             || profile?.Insecure == true
             || IsLocalHost(host)
-            || Env("NODE_TLS_REJECT_UNAUTHORIZED") == "0";
+            || ProcessEnv("NODE_TLS_REJECT_UNAUTHORIZED") == "0"
+            || (FileEnv("NODE_TLS_REJECT_UNAUTHORIZED") == "0" && secretFrom == Source.DotEnv);
 
         return new ConnectionSettings(baseUrl, clientId!, secret!, insecure, usedProfile ? profile!.Name : null,
             usedProject ? Path.GetFileName(project!.Value.UmbracoDir) : null);
     }
+
+    private enum Source { None, Flag, Profile, Environment, DotEnv, Project }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>Trim, add https:// if no scheme, drop trailing slashes and a trailing "/umbraco" (pasted backoffice URL).</summary>
     internal static string NormalizeBaseUrl(string url)

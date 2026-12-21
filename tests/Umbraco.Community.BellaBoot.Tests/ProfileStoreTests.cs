@@ -2,6 +2,29 @@ using Umbraco.Community.BellaBoot.Drive.Core;
 
 namespace Umbraco.Community.BellaBoot.Tests;
 
+public class PrivateFileTests
+{
+    [Fact]
+    public void Secrets_are_written_for_the_owner_only()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "bellaboot-private-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            PrivateFile.CreateDirectory(dir);
+            var file = Path.Combine(dir, "secret.json");
+            PrivateFile.WriteAllText(file, "æøå");
+            Assert.Equal("æøå", File.ReadAllText(file));
+            if (OperatingSystem.IsWindows()) return;
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+}
+
 [Collection(GlobalStateCollection.Name)]
 public class ProfileStoreTests : IDisposable
 {

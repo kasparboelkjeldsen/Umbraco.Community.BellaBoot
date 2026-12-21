@@ -26,6 +26,22 @@ public class UmbracoClientTests : IDisposable
         _env.Dispose();
     }
 
+    [Theory]
+    [InlineData("https://evil.test/umbraco/management/api/v1/document")]
+    [InlineData("http://site.test/umbraco/management/api/v1/document")]
+    [InlineData("https://site.test:8443/x")]
+    [InlineData("https://site.test@evil.test/x")]
+    public async Task The_token_is_never_sent_to_another_origin(string url)
+    {
+        var e = await Assert.ThrowsAsync<CliException>(() => _client.GetAsync(url));
+        Assert.Equal(ExitCodes.Usage, e.ExitCode);
+        Assert.Empty(_handler.TokenRequests);
+    }
+
+    [Fact]
+    public void An_absolute_url_for_the_same_site_is_allowed()
+        => Assert.Equal("https://SITE.test/umbraco/x", _client.BuildUrl("https://SITE.test/umbraco/x", null));
+
     [Fact]
     public async Task Token_request_is_form_encoded_client_credentials()
     {

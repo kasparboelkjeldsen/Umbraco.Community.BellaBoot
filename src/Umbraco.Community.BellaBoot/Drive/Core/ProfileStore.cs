@@ -88,6 +88,7 @@ public static class ProfileStore
     {
         var path = FilePath;
         if (!File.Exists(path)) return new ProfilesFile();
+        PrivateFile.Restrict(path);
         try
         {
             var text = File.ReadAllText(path);
@@ -105,10 +106,10 @@ public static class ProfileStore
 
     private static void Write(ProfilesFile file)
     {
-        Directory.CreateDirectory(ConfigDir);
+        PrivateFile.CreateDirectory(ConfigDir);
         var path = FilePath;
         var tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(file, JsonDefaults.Indented));
+        PrivateFile.WriteAllText(tmp, JsonSerializer.Serialize(file, JsonDefaults.Indented));
         File.Move(tmp, path, overwrite: true);
     }
 }

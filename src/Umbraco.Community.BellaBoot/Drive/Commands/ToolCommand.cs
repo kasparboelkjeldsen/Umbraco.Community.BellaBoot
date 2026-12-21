@@ -75,7 +75,7 @@ public static class ToolCommand
             var file = Path.Combine(Path.GetTempPath(), $"bellaboot-tool-{Guid.NewGuid():N}.json");
             try
             {
-                await File.WriteAllTextAsync(file, body.ToJsonString(JsonDefaults.Options), ct);
+                PrivateFile.WriteAllText(file, body.ToJsonString(JsonDefaults.Options));
                 Output.Json(McpPackage.ParseOutput(await RunAsync(pr, ["--call", pr.GetValue(name)!, "--call-args-file", file], ct)));
                 return ExitCodes.Ok;
             }

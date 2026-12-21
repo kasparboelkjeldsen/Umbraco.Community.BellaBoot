@@ -214,9 +214,9 @@ public sealed class UmbracoClient : IDisposable
         try
         {
             var path = TokenFile;
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            PrivateFile.CreateDirectory(Path.GetDirectoryName(path)!);
             var node = new JsonObject { ["accessToken"] = token, ["expiresAt"] = expiresAt.UtcDateTime.ToString("O") };
-            File.WriteAllText(path, node.ToJsonString());
+            PrivateFile.WriteAllText(path, node.ToJsonString());
         }
         catch
         {
@@ -500,7 +500,14 @@ public sealed class UmbracoClient : IDisposable
         path = (path ?? "").Trim();
         string url;
         if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            // The bearer token belongs to this site only: never attach it to a request for another host.
+            if (!Uri.TryCreate(path, UriKind.Absolute, out var absolute)
+                || Uri.Compare(absolute, new Uri(_settings.BaseUrl), UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0)
+                throw new CliException(ExitCodes.Usage,
+                    $"Refusing to call {path}: the access token for {_settings.BaseUrl} is only sent to that site. Use a path such as /umbraco/management/api/v1/...");
             url = path;
+        }
         else if (path.StartsWith("/umbraco/", StringComparison.OrdinalIgnoreCase) || path.Equals("/umbraco", StringComparison.OrdinalIgnoreCase))
             url = _settings.BaseUrl + path;
         else if (path.StartsWith("umbraco/", StringComparison.OrdinalIgnoreCase))

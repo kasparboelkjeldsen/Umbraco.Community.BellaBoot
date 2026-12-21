@@ -87,8 +87,12 @@ public static partial class McpPackage
         };
         if (settings.Insecure) env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0";
 
+        // The package loads ./.env by default. The working directory may be a cloned repo, so it gets an empty file instead.
+        var noEnv = Path.Combine(Path.GetDirectoryName(entry)!, "bellaboot-empty.env");
+        if (!File.Exists(noEnv) || new FileInfo(noEnv).Length > 0) await File.WriteAllTextAsync(noEnv, "", ct);
+
         var (code, stdout, stderr) = await RunOrExplainAsync(async () =>
-            await Workspace.RunSplitAsync("node", [entry, .. flags], Directory.GetCurrentDirectory(), ct, env));
+            await Workspace.RunSplitAsync("node", [entry, "--env", noEnv, .. flags], Directory.GetCurrentDirectory(), ct, env));
         return Interpret(code, stdout, stderr);
     }
 
