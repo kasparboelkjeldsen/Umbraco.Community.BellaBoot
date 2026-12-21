@@ -10,7 +10,7 @@ using Umbraco.Cms.Core.Services.OperationStatus;
 namespace {name}.Umbraco.Notifications;
 
 // Provisions a local-only API user ("MCPUSER") so every developer who pulls the project
-// has a working Umbraco MCP server (.mcp.json) with zero setup. The client secret is
+// can point agents (Umbraco MCP server, bellaboot drive) at it with zero setup. The secret is
 // deliberately committed: it is only ever valid on a developer machine — Development/Local
 // environment AND not hosted. Umbraco Cloud's own "Development" environment runs as
 // ASPNETCORE_ENVIRONMENT=Development on a public URL, so the environment name alone is not enough.
@@ -103,7 +103,7 @@ public class McpApiUserHandler(
 
         var saveAttempt = await clientCredentialsManager.SaveAsync(userKey, ClientId, ClientSecret);
         if (saveAttempt.Success)
-            logger.LogInformation("Provisioned local MCP API user (client id {ClientId}) — .mcp.json works out of the box.", ClientId);
+            logger.LogInformation("Provisioned local MCP API user (client id {ClientId}) — agent tools work out of the box.", ClientId);
         else
             logger.LogWarning("MCP API user created but client credentials failed: {Status}", saveAttempt.Result);
     }

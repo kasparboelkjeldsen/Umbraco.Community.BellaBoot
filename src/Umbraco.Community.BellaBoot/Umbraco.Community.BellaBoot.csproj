@@ -2,16 +2,17 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
+    <RollForward>Major</RollForward>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>bellaboot</AssemblyName>
 
     <!-- NuGet / dotnet tool packaging -->
     <PackageId>Umbraco.Community.BellaBoot</PackageId>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Authors>Kaspar Boel Kjeldsen</Authors>
-    <Description>CLI tool for scaffolding Umbraco 17.5–19 packages and site projects, and adapting Umbraco Cloud repos.</Description>
+    <Description>CLI tool for scaffolding Umbraco 17.5–19 packages and site projects, adapting Umbraco Cloud repos, and driving a running site from the command line.</Description>
     <PackageTags>umbraco;bellissima;cli;scaffold</PackageTags>
     <PackageProjectUrl>https://github.com/kasparboelkjeldsen/Umbraco.Community.BellaBoot</PackageProjectUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -29,6 +30,8 @@
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
+    <InternalsVisibleTo Include="Umbraco.Community.BellaBoot.Tests" />
   </ItemGroup>
 
   <ItemGroup>

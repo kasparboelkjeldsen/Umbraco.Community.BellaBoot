@@ -397,13 +397,25 @@ internal static class Workspace
         string fileName, string[] args, string workingDir,
         CancellationToken ct = default, Dictionary<string, string>? env = null)
     {
+        var (exitCode, stdout, stderr) = await RunSplitAsync(fileName, args, workingDir, ct, env);
+        return (exitCode, stdout + stderr);
+    }
+
+    // stdin is closed immediately so a child that would wait on it (e.g. an MCP server) cannot hang.
+    public static async Task<(int exitCode, string stdout, string stderr)> RunSplitAsync(
+        string fileName, string[] args, string workingDir,
+        CancellationToken ct = default, Dictionary<string, string>? env = null)
+    {
         var psi = new ProcessStartInfo(fileName)
         {
             WorkingDirectory = workingDir,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
+            StandardOutputEncoding = new System.Text.UTF8Encoding(false),
+            StandardErrorEncoding = new System.Text.UTF8Encoding(false),
         };
         foreach (var arg in args)
             psi.ArgumentList.Add(arg);
@@ -412,11 +424,10 @@ internal static class Workspace
                 psi.Environment[key] = value;
 
         using var process = Process.Start(psi)!;
+        process.StandardInput.Close();
         var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
         var stderrTask = process.StandardError.ReadToEndAsync(ct);
         await process.WaitForExitAsync(ct);
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        return (process.ExitCode, stdout + stderr);
+        return (process.ExitCode, await stdoutTask, await stderrTask);
     }
 }

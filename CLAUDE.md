@@ -23,14 +23,15 @@ The Bellissima Bootstrapper reference project lives at `x:\kasparboelkjeldsen\Um
 
 ## Tech Stack
 
-- .NET 9 console app packaged as a global dotnet tool (`AssemblyName`/command: `bellaboot`)
+- .NET 10 console app (`RollForward` Major) packaged as a global dotnet tool (`AssemblyName`/command: `bellaboot`)
 - [System.CommandLine](https://github.com/dotnet/command-line-api) v3 preview — command/argument/option parsing
 - [Spectre.Console](https://spectreconsole.net/) — rich terminal UI (prompts, tables, status spinners, markup)
 
 ## Project Structure
 
 ```
-Umbraco.Community.BellaBoot.sln
+Umbraco.Community.BellaBoot.slnx
+tests/Umbraco.Community.BellaBoot.Tests/  # xunit; covers drive (dotnet test)
 src/
   Umbraco.Community.BellaBoot/
     Program.cs             # minimal — wires up the command tree only
@@ -59,8 +60,11 @@ src/
       ListCommand.cs       # list|ls           — table of instances (version, type, uSync, size)
       DistUsyncCommand.cs  # dist-usync [src]  — copy a uSync/ folder to all other instances
       DeleteCommand.cs     # delete|del <ver>  — remove instance(s) from disk + slnx (confirms)
+      DriveCommand.cs      # drive <command>   — root of the embedded BellaDrive CLI (code in Drive/)
       HelpCommand.cs       # help [--plain]    — reference GENERATED from the command tree (table or
                            #   plain text for agents); hidden ai-help = help --plain for old scaffolds
+    Drive/                 # `bellaboot drive`: Core/ (contract, connection, HTTP, OpenAPI catalog,
+                           #   ProjectConnection, McpPackage) + Commands/ (one class per command)
     Templates/             # embedded resources (no compile), see conventions below
       Backend/   Csproj.xml, Props.xml, Targets.xml, Schema.json, UmbracoPackage.json,
                  ServiceComposer.cs, SwaggerComposer.cs, ExampleController.cs,
@@ -74,6 +78,7 @@ src/
                            saved-handler, McpApiUserHandler),
                  Frontend/ (Vue: PackageJson, ViteConfig, TsConfig, MainTs, HelloWorldCe.vue, EnvDts),
                  Backoffice/ (PackageJson, ViteConfig, TsConfig, IndexTs, UmbracoPackage)
+      Drive/     skill/SKILL.md, openapi/management.json
 test-output/               # scratch area for manually testing scaffold output — not shipped
 ```
 
@@ -81,7 +86,7 @@ test-output/               # scratch area for manually testing scaffold output �
 
 - Templates are embedded via `<EmbeddedResource Include="Templates\**\*" />`; resource names use the **root namespace** (`Umbraco.Community.BellaBoot`), not the assembly name (`bellaboot`). `TemplateLoader` derives the prefix from `typeof(TemplateLoader).Namespace`.
 - Variant sections: templates may contain `<!--#frontend-->…<!--/frontend-->` and `<!--#backend-only-->…<!--/backend-only-->` blocks (markers on their own lines). `NewCommand.T(name, frontend)` keeps one flavor and strips the other — used by Csproj.xml, Solution.slnx, AgentsMd.md, ClaudeMd.md for `new --backend-only`.
-- Project variant sections (`NewProjectCommand.T(name, ProjectFlavor)`): `<!--#local-->`, `<!--#cloud-->`, `<!--#cloud-commit-->`, `<!--#cloud-ci-->`. `ProjectFlavor.Local` keeps `local`; `ProjectFlavor.Cloud(commitAssets)` keeps `cloud` + one of the two asset modes. The `{src}` token is the project-folder prefix (`""` locally, `src/` on Cloud).
+- Project variant sections (`NewProjectCommand.T(name, ProjectFlavor)`): `<!--#local-->`, `<!--#cloud-->`, `<!--#cloud-commit-->`, `<!--#cloud-ci-->`, `<!--#mcp-->`, `<!--#cli-->`. `ProjectFlavor.Local(agentTools)` keeps `local`; `ProjectFlavor.Cloud(commitAssets, agentTools)` keeps `cloud` + one of the two asset modes. The `{src}` token is the project-folder prefix (`""` locally, `src/` on Cloud).
 - Loaded fluently: `T("Backend.Csproj.xml").With("{name}", name)`.
 - Replacement tokens: `{name}` (package name as given), `{namelower}` (lowercased), `{author}`, `{mb}` (MSBuild-safe: letters/digits only — MSBuild property/target names cannot contain dots), `{ns}` (namespace-safe: non-alphanumerics except dots become `_`), `{el}` (custom-element-safe: lowercase letters/digits only — element names cannot contain dots).
 - `@umbraco-cms/backoffice` in `Extension.PackageJson.json` is pinned to `17.5.3` (the floor of the supported range; 17.3.4 was broken) — do not bump without verifying against a real scaffold.
@@ -95,7 +100,10 @@ test-output/               # scratch area for manually testing scaffold output �
 - uSync installs are pinned to the Umbraco major: `Workspace.InstallUsyncAsync` resolves the newest uSync of that major from the NuGet flat container (`usync/index.json`), preferring stable over prerelease; falls back to unpinned `dotnet add package uSync` when the major can't be parsed or NuGet is unreachable.
 - `new project` (site solutions, distinct from package workflow): name normalized to a namespace (`my-project` → `My.Project`; digit-leading segments rejected). Umbraco scaffolded with `-dm IDEDevelopment` (appsettings.json = Production/Nothing/UseHttps per commandment 5) + SQLite + unattended install; `appsettings.Development.json` patched via JsonNode with ModelsDirectory `~/Models/ModelsBuilder` + ModelsNamespace `<Name>.Umbraco.Models`. `@umbraco-cms/backoffice` in BackofficeExtensions is `^<umbracoMajor>.0.0` — the npm major must track the CMS major. `target`/`nuget`/`generate` do not apply to project scaffolds.
 - Project scaffold gotchas: ALL scaffold writes (packages and projects) are BOM-less (`UTF8Encoding(false)`) because vite 8's PostCSS config lookup `JSON.parse`s package.json and rejects a BOM; the Vue example template is named `HelloWorldCe.vue` (emitted as `HelloWorld.ce.vue`) because MSBuild treats `.ce` as a culture suffix and moves the resource into a satellite assembly; services injected into migrations must be registered transient (root-provider resolution); package-migration-time saves do NOT dispatch Saved notifications (verified) — the DataTypeSaved handler only fires on runtime saves, which is why the migration also organizes datatypes explicitly; never remove a shipped step from a PackageMigrationPlan (a DB at a removed state fails boot with "does not support migrating from state").
-- MCP in project scaffolds: `.mcp.json` runs `@umbraco-cms/mcp-dev@<umbracoMajor>` (npm versions track CMS majors) against the client id `umbraco-back-office-mcp-local-only` and the FIXED committed secret `mcp-local-dev-secret-b3ll4b00t-not-a-real-secret` (never change it — .mcp.json, McpApiUserHandler and .gitleaksignore must stay in sync). `McpApiUserHandler` (UmbracoApplicationStarted) creates the MCPUSER admin API user only in Development/Local AND not hosted (`WEBSITE_INSTANCE_ID`/`WEBSITE_SITE_NAME`/`CONTAINER_APP_NAME`/`KUBERNETES_SERVICE_HOST` — Umbraco Cloud's dev environment runs as Development) and removes it everywhere else, revoking the client credentials BEFORE deleting the user (the reverse throws "No user found"); provisioning is wrapped so it can never fail a boot; usernames must be emails (`UserNameIsNotEmail` otherwise); verified end-to-end incl. a client_credentials token grant.
+- MCP in project scaffolds: `.mcp.json` runs `@umbraco-cms/mcp-dev@<umbracoMajor>` (npm versions track CMS majors) against the client id `umbraco-back-office-mcp-local-only` and the FIXED committed secret `mcp-local-dev-secret-b3ll4b00t-not-a-real-secret` (never change it — .mcp.json, McpApiUserHandler, .gitleaksignore and `Drive/Core/ProjectConnection.cs` must stay in sync). `McpApiUserHandler` (UmbracoApplicationStarted) creates the MCPUSER admin API user only in Development/Local AND not hosted (`WEBSITE_INSTANCE_ID`/`WEBSITE_SITE_NAME`/`CONTAINER_APP_NAME`/`KUBERNETES_SERVICE_HOST` — Umbraco Cloud's dev environment runs as Development) and removes it everywhere else, revoking the client credentials BEFORE deleting the user (the reverse throws "No user found"); provisioning is wrapped so it can never fail a boot; usernames must be emails (`UserNameIsNotEmail` otherwise); verified end-to-end incl. a client_credentials token grant.
+- `--agent-tools mcp|cli|both` (default both) on `new project`/`adapt`: mcp writes `.mcp.json`, cli writes `.claude/skills/bellaboot-drive/SKILL.md`; McpApiUserHandler ships in every mode because `drive` uses the same API user.
+- `drive` contract: stdout is JSON only (via `Output`, the exception to the Spectre rule; help is the only non-JSON output), work commands use `SetRunner`, failures throw `CliException`/`ApiException`, exit codes 0/1/2/3/4 are stable. Connection precedence: flags > explicit `--profile` > env/`.env` > `BELLADRIVE_PROFILE` > the BellaBoot site project > active profile. Stored credentials stay with their own site: the project's are never sent to a non-local URL, and a profile's are only combined with another URL when `--profile` is explicit (a hostile `.env` must not be able to redirect a secret). Profiles stay in `~/.belladrive` and the `BELLADRIVE_*` env names stay, for existing BellaDrive users.
+- `drive tool` runs Umbraco's `@umbraco-cms/mcp-dev@<site major>` through its own CLI flags (`--list-tools`, `--describe-tool`, `--call`), installed into `~/.bellaboot/mcp/<version>/` and refreshed weekly. Never vendor or reimplement their tools. Node 25 on Windows aborts on exit after complete output, so `McpPackage.Interpret` trusts exit codes 0/1 and only reads the outcome from the output after that specific abort.
 - Deterministic keys (project scaffolds and adapt): every entity the commandments migration creates has a fixed GUID constant or a key derived as SHA256(`<ns>:<path>`) → v5-style GUID (`DataTypeOrganizationService.DeriveFolderKey`); creation steps reuse by key, then by name, so separate DBs (multi-dev uSync, Cloud environments with Deploy) converge on identical keys. Never create a schema entity in code without a stable key.
 - `adapt` (Umbraco Cloud repos): reads `.umbraco` for the project path, CPM `Directory.Packages.props` for the version; renames `src/UmbracoProject` → `src/<Name>.Umbraco` (+ `.umbraco`, namespaces, launch profile); converts `DevelopmentMode.Backoffice` → IDEDevelopment (production runtime mode needs `UmbracoApplicationUrl` — set via `--live-url`/`--staging-url`); then reuses the `NewProjectCommand` writers with `ProjectFlavor.Cloud`, skipping files that exist. `--assets ci` adds a `.gitignore` block + `cloud.zipignore`. Idempotent: exits early if `Composers/ProjectComposer.cs` exists. Cloud repos need a populated `umbraco-cloud.json` (Identity.ClientId) to boot locally — the very first Cloud commit has `{}`.
 - Umbraco instances live in `Umbraco/<version>/` (project-ref variant) and `Umbraco/<version>-nuget/` (local-NuGet variant); both are registered in the `.slnx` under the `/Umbraco/` solution folder. `nuget` reuses an existing `<version>-nuget` instance by just installing the newly packed version.
@@ -108,14 +116,14 @@ test-output/               # scratch area for manually testing scaffold output �
 
 - No unnecessary comments — code should be self-documenting
 - No premature abstractions — build for what is needed now
-- Prefer Spectre.Console for all user-facing output; never use raw `Console.Write`
+- Prefer Spectre.Console for all user-facing output; never use raw `Console.Write` (`drive` prints JSON through `Output`)
 - Commands go in `src/Umbraco.Community.BellaBoot/Commands/`, one static class per command with a `Build()` method
 - Keep `Program.cs` minimal — just wiring up the command tree
 - Shared process helpers live on `TargetCommand.RunAsync` (buffered) — reuse rather than duplicate
 
 ### System.CommandLine v3 preview quirks
 
-- Invoke: `root.Parse(args).Invoke()` (not `InvokeAsync`)
+- Invoke: `root.Parse(args, config).Invoke()` (not `InvokeAsync`); response files are disabled because `@file` is drive's own convention
 - Add via collections: `cmd.Subcommands.Add(...)`, `cmd.Arguments.Add(...)`, `cmd.Options.Add(...)`
 - Descriptions via object initializer: `new Argument<T>("name") { Description = "..." }`
 - Aliases as positional ctor params: `new Option<bool>("--frontend-only", "-f")`

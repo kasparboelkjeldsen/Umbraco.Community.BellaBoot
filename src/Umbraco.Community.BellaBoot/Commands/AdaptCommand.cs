@@ -37,6 +37,7 @@ public static class AdaptCommand
         {
             Description = "Staging environment URL → UmbracoApplicationUrl in appsettings.Staging.json",
         };
+        var agentToolsOpt = AgentTools.Option();
         var yesOpt = new Option<bool>("--yes", "-y")
         {
             Description = "Don't ask for confirmation (prompts for missing values still appear)",
@@ -48,6 +49,7 @@ public static class AdaptCommand
         command.Options.Add(assetsOpt);
         command.Options.Add(liveUrlOpt);
         command.Options.Add(stagingUrlOpt);
+        command.Options.Add(agentToolsOpt);
         command.Options.Add(yesOpt);
 
         command.SetAction(async (parseResult, ct) =>
@@ -123,7 +125,7 @@ public static class AdaptCommand
                 return 1;
             }
 
-            var flavor = ProjectFlavor.Cloud(commitAssets.Value);
+            var flavor = ProjectFlavor.Cloud(commitAssets.Value, parseResult.GetValue(agentToolsOpt)!);
 
             var summary = new Table().Border(TableBorder.Rounded).BorderColor(Color.HotPink)
                 .AddColumn("[bold]Adapting[/]").AddColumn("");
@@ -131,7 +133,8 @@ public static class AdaptCommand
             summary.AddRow("Umbraco", $"{umbracoVersion}{(UmbracoReleases.IsSupported(umbracoVersion!) ? "" : $" [yellow](below {UmbracoReleases.Minimum} — upgrade when Cloud offers it)[/]")}");
             summary.AddRow("Rename", projectDir == newProjectDir ? "[grey]already named[/]" : $"{Markup.Escape(baseRel)} → src/{name}.Umbraco");
             summary.AddRow("Dev mode", "IDEDevelopment: SourceCodeAuto models locally, Production runtime mode on Cloud");
-            summary.AddRow("Add", $"commandments migration plan (fixed keys), src/{name}.Frontend, src/{name}.BackofficeExtensions, MCP, AGENTS.md");
+            summary.AddRow("Add", $"commandments migration plan (fixed keys), src/{name}.Frontend, src/{name}.BackofficeExtensions, AGENTS.md");
+            summary.AddRow("Agent tools", string.Join(" + ", new[] { flavor.UsesMcp ? "Umbraco MCP server (.mcp.json)" : null, flavor.UsesCli ? "bellaboot drive (agent skill)" : null }.OfType<string>()));
             summary.AddRow("Assets", commitAssets.Value ? "committed — git push to Cloud deploys everything" : "gitignored — CI builds them and deploys via the Cloud API (cloud.zipignore)");
             summary.AddRow("Live URL", string.IsNullOrWhiteSpace(liveUrl) ? "[yellow]not set[/]" : Markup.Escape(liveUrl));
             summary.AddRow("Staging URL", string.IsNullOrWhiteSpace(stagingUrl) ? "[grey]not set[/]" : Markup.Escape(stagingUrl));
@@ -172,7 +175,7 @@ public static class AdaptCommand
             else
                 NewProjectCommand.WriteBackoffice(name, umbMajor, srcDir);
 
-            NewProjectCommand.WriteMcpAndRules(name, umbMajor, root, newProjectDir, flavor);
+            NewProjectCommand.WriteAgentToolsAndRules(name, umbMajor, root, newProjectDir, flavor);
             NewProjectCommand.WriteAgentDocs(name, root, flavor);
             WriteSolution(root, name, flavor, oldProjectName);
 

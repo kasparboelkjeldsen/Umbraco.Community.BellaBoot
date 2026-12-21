@@ -26,8 +26,13 @@ cloud.zipignore                 what the CI deployment artifact leaves out
 {src}{name}.Frontend/                Vue components for the public site
 {src}{name}.BackofficeExtensions/    backoffice (management UI) extensions
 UMBRACO-RULES.md                the ten project rules — read before modeling content
+<!--#mcp-->
 .mcp.json                       Umbraco MCP server (works out of the box locally)
-.gitleaksignore                 why the committed MCP dev credential is intentional
+<!--/mcp-->
+<!--#cli-->
+.claude/skills/bellaboot-drive/ agent skill for `bellaboot drive` (works out of the box locally)
+<!--/cli-->
+.gitleaksignore                 why the committed local dev credential is intentional
 ```
 
 ## Running
@@ -61,7 +66,7 @@ Deploying: push to the Umbraco Cloud git remote (or the CI pipeline does it for 
    - **Repository** — document that never renders; a container/root node. The content root is always a Repository.
    - **Repository Item** — document that never renders; the pickable records inside a Repository.
 2. **The content root is a Repository**: `siteRoot` (in the Repositories folder) is the only allowed root type; a published "WWW" node is created on first boot. Add sites as Pages beneath it — you are multi-site ready by default.
-   - **Give the site Page a domain, or nothing answers on `/`.** WWW never renders, so the first real page is a child and Umbraco routes it under its node name (`/blog/`) until a domain says otherwise. For a single site, assign it the domain `/`; for several, give each its own hostname. Over MCP that is one call: `put-document-domains` with `{ "defaultIsoCode": "en-US", "domains": [{ "domainName": "/", "isoCode": "en-US" }] }`.
+   - **Give the site Page a domain, or nothing answers on `/`.** WWW never renders, so the first real page is a child and Umbraco routes it under its node name (`/blog/`) until a domain says otherwise. For a single site, assign it the domain `/`; for several, give each its own hostname. That is one tool call (see *Driving Umbraco as an agent*): `put-document-domains` with `{ "defaultIsoCode": "en-US", "domains": [{ "domainName": "/", "isoCode": "en-US" }] }`.
 3. **Data types are never at the folder root**: `DataTypeSavedHandler` (in `Notifications/`) moves every data type saved at root into `/Umbraco/<editorAlias>` (built-in) or `/Custom/<editorAlias>` (yours). The migration organizes the shipped ones on first boot.
 4. **Compose in `Composers/`, not Program.cs.** Program.cs stays as scaffolded; non-Umbraco concerns go in `WebApplicationBuilder` extension methods.
 5. **Production runs in production mode**: `appsettings.json` is Production (models Nothing, UseHttps, no template editing); `appsettings.Development.json` is where development conveniences live.
@@ -86,10 +91,10 @@ Every developer runs their own database and every Umbraco Cloud environment runs
 
 SourceCodeAuto in development. Generated models land in `{src}{name}.Umbraco/Models/ModelsBuilder/` with namespace `{name}.Umbraco.Models`. Never edit generated files; extend via partials next to them.
 
-**When you change schema over MCP, generated models hit the disk immediately but the running site is still on the old assembly.** So work in this order:
+**When you change schema through the management API (as every agent tool does), generated models hit the disk immediately but the running site is still on the old assembly.** So work in this order:
 
 1. **Model** — document types, element types, data types, templates, allowed children.
-2. **Content** — create and publish. Still the old assembly; MCP doesn't care.
+2. **Content** — create and publish. Still the old assembly; the management API doesn't care.
 3. **Stop the site, `dotnet build`, restart.** The running site holds a lock on `bin/…/*.exe`, so a build while it runs fails with MSB3027.
 4. **Razor** — only now do the models exist to compile against.
 
@@ -200,11 +205,20 @@ grep -oE 'M:Umbraco\.Extensions\.Friendly[A-Za-z]*\.<Method>[^"]*' \
 Parameter *names* aren't in that signature line — read them from the `<param name="…">` elements of
 the same `<member>` block.
 
-## Umbraco MCP server
+## Driving Umbraco as an agent
 
-`.mcp.json` configures the Umbraco MCP server (`@umbraco-cms/mcp-dev`, pinned to the CMS major) so agents can inspect and edit document types, data types, templates and media through the management API. It works with zero setup: on first boot in Development/Local, `Notifications/McpApiUserHandler.cs` creates an admin API user (**MCPUSER**, client id `umbraco-back-office-mcp-local-only`) with a committed local-only secret — see `.gitleaksignore` for why that is intentional. On any other environment — and on any hosted instance (Azure App Service / Umbraco Cloud, container platforms), even one named Development — the same handler deletes that user if it exists. The Umbraco instance must be running for MCP tools to work; override the URL with the `UMBRACO_MCP_URL` env var if your https port differs.
+Inspect and edit document types, data types, templates, content and media through the management API. **The site must be running.**
 
-Things about the tools that are easier to be told than to discover:
+<!--#mcp-->
+- **MCP** — `.mcp.json` configures the Umbraco MCP server (`@umbraco-cms/mcp-dev`, pinned to the CMS major). Override the URL with the `UMBRACO_MCP_URL` env var if your https port differs.
+<!--/mcp-->
+<!--#cli-->
+- **CLI** — `bellaboot drive <command>` (`dotnet tool install -g Umbraco.Community.BellaBoot`), run from anywhere inside this repository. It prints JSON and finds the site's URL and credentials by itself; check with `bellaboot drive status`. `bellaboot drive help --plain` lists the commands (`doctype`, `datatype`, `template`, `content`, `media`, …). Umbraco's MCP tools are there too, under the same names: `bellaboot drive tool list --search <text>`, `bellaboot drive tool describe <name>`, `bellaboot drive tool call <name> --args '@args.json'` (needs Node). Override the URL with `--url` or `UMBRACO_BASE_URL`.
+<!--/cli-->
+
+There is nothing to set up: on first boot in Development/Local, `Notifications/McpApiUserHandler.cs` creates an admin API user (**MCPUSER**, client id `umbraco-back-office-mcp-local-only`) with a committed local-only secret — see `.gitleaksignore` for why that is intentional. On any other environment — and on any hosted instance (Azure App Service / Umbraco Cloud, container platforms), even one named Development — the same handler deletes that user if it exists.
+
+Things about Umbraco's tools that are easier to be told than to discover:
 
 | Behaviour | What to do |
 |---|---|

@@ -13,13 +13,17 @@ root.Subcommands.Add(PublishCommand.Build());
 root.Subcommands.Add(ListCommand.Build());
 root.Subcommands.Add(DistUsyncCommand.Build());
 root.Subcommands.Add(DeleteCommand.Build());
-foreach (var command in HelpCommand.Build(root))
-    root.Subcommands.Add(command);
+root.Subcommands.Add(DriveCommand.Build());
+
+var help = HelpCommand.TopLevel(root);
+root.Subcommands.Add(HelpCommand.Build(help));
+root.Subcommands.Add(HelpCommand.BuildAiHelp(help));
 
 root.SetAction((_) =>
 {
-    HelpCommand.WriteTable(root);
+    HelpCommand.WriteTable(help);
     return 0;
 });
 
-return root.Parse(args).Invoke();
+// "@file" is drive's own convention for JSON options, so response files are off.
+return root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null }).Invoke();

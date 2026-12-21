@@ -57,6 +57,30 @@ Adapts an existing **Umbraco Cloud** repository (the one Cloud gives you to clon
 
 Shows a summary and asks before touching anything (`--yes` to skip); commit or stash first so the result is one reviewable diff. Running it on an already adapted repo is a no-op.
 
+### Driving Umbraco as an agent: MCP or CLI
+`new project` and `adapt` take `--agent-tools mcp|cli|both` (default `both`). It decides how AI agents reach the running site:
+
+- **`mcp`** writes `.mcp.json`, so MCP clients start Umbraco's official MCP server.
+- **`cli`** installs a `bellaboot-drive` skill and documents `bellaboot drive`, with no MCP client or server to configure.
+
+Both use the same local-only API user, so either works on the first boot.
+
+### `bellaboot drive <command>`
+Drives a running Umbraco site through the Management API. stdout is always JSON, errors are JSON on stderr, and exit codes are stable (0 ok, 1 API error, 2 usage, 3 auth, 4 not found). Inside a BellaBoot site project it needs no setup:
+
+```
+bellaboot drive status
+bellaboot drive doctype create --alias blogPost --name "Blog post"
+bellaboot drive doctype allow-child siteRoot blogPost
+bellaboot drive content create --doctype blogPost --name "Hello" --parent WWW --publish
+```
+
+- **Curated commands** for document types, data types, templates, content, media, dictionary, languages, files and webhooks. They accept names and paths as well as GUIDs.
+- **Every official MCP tool** as a one-shot command: `drive tool list --search <text>`, `drive tool describe <name>`, `drive tool call <name> --args '<json>'`. This runs Umbraco's own [`@umbraco-cms/mcp-dev`](https://github.com/umbraco/Umbraco-CMS-MCP-Dev) package (MIT), matched to the site's Umbraco major and installed from npm on first use. Needs a Node version that package supports (22, 24 or 26+).
+- **Any Management API operation**: `drive ops list|show`, `drive call`, `drive api`.
+
+For other sites, create an API user in the backoffice and run `bellaboot drive login --url <url> --client-id <id> --client-secret <secret> --name <profile>`, or set `UMBRACO_BASE_URL`, `UMBRACO_CLIENT_ID` and `UMBRACO_CLIENT_SECRET`. `bellaboot drive help --plain` lists everything; `bellaboot drive skill install` adds the skill to an existing repo.
+
 ### `bellaboot target [version]`
 Spins up an Umbraco test instance at `Umbraco/<version>/` with uSync installed (the latest uSync release matching the Umbraco major, so an Umbraco 17 instance gets uSync 17.x) and a project reference to the backend. Installs the matching `Umbraco.Templates` version so an explicit version (e.g. `17.3.5`) gives you exactly that release. Accepts any version input (see above).
 
