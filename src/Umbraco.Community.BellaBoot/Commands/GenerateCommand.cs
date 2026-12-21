@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.Net;
 using Spectre.Console;
 
 namespace Umbraco.Community.BellaBoot.Commands;
@@ -10,7 +9,7 @@ public static class GenerateCommand
     {
         var versionArg = new Argument<string?>("version")
         {
-            Description = "Umbraco instance to read the OpenAPI spec from (e.g. 17.3.5). Defaults to latest or prompts if multiple exist.",
+            Description = "Umbraco instance to read the OpenAPI spec from (e.g. 17.8.2). Defaults to latest or prompts if multiple exist.",
             Arity = ArgumentArity.ZeroOrOne,
         };
         var outputOpt = new Option<string?>("--output", "-o")
@@ -63,31 +62,22 @@ public static class GenerateCommand
                 return 1;
             }
 
-            var swaggerUrl = Workspace.SwaggerUrl(baseUrl, packageName);
             AnsiConsole.MarkupLine($"  Instance : [cyan]{selected}[/]");
-            AnsiConsole.MarkupLine($"  Spec     : [grey]{swaggerUrl}[/]");
-            AnsiConsole.WriteLine();
 
             using var http = Workspace.CreateLocalhostClient(TimeSpan.FromSeconds(8));
-            string spec;
-            try
+            if (await Workspace.FetchSwaggerAsync(http, baseUrl, packageName, attempts: 1, TimeSpan.Zero, ct) is not { } found)
             {
-                var response = await http.GetAsync(swaggerUrl, ct);
-                if (response.StatusCode == HttpStatusCode.NotFound)
-                {
-                    AnsiConsole.MarkupLine($"[red]Error:[/] Swagger document [grey]{packageName}-api-v1[/] not found on the instance.");
-                    AnsiConsole.MarkupLine("Check that the backend's SwaggerComposer registers that document name.");
-                    return 1;
-                }
-                response.EnsureSuccessStatusCode();
-                spec = await response.Content.ReadAsStringAsync(ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                AnsiConsole.MarkupLine($"[red]Error:[/] Could not reach [grey]{baseUrl}[/] — is the instance running?");
-                AnsiConsole.MarkupLine($"Start it with [grey]bellaboot dev {selected}[/] or [grey]cd Umbraco/{selected} && dotnet run[/].");
+                AnsiConsole.MarkupLine($"[red]Error:[/] No OpenAPI document [grey]{packageName}-api-v1[/] at [grey]{baseUrl}[/]. Tried:");
+                foreach (var candidate in Workspace.SwaggerUrlCandidates(baseUrl, packageName))
+                    AnsiConsole.MarkupLine($"  [grey]{candidate}[/]");
+                AnsiConsole.MarkupLine($"Is the instance running? Start it with [grey]dotnet run[/] in [grey]Umbraco/{selected}/[/].");
+                AnsiConsole.MarkupLine("If it is, check that the backend's SwaggerComposer registers that document name.");
                 return 1;
             }
+
+            var (swaggerUrl, _) = found;
+            AnsiConsole.MarkupLine($"  Spec     : [grey]{swaggerUrl}[/]");
+            AnsiConsole.WriteLine();
 
             var (code, output) = await AnsiConsole.Status()
                 .StartAsync("Generating typed client...", async ctx =>
@@ -102,8 +92,6 @@ public static class GenerateCommand
                 AnsiConsole.MarkupLine($"[grey]{output}[/]");
                 return 1;
             }
-
-            Workspace.WriteSwaggerHash(targetDir, Workspace.Sha256(spec));
 
             AnsiConsole.MarkupLine($"[bold green]Done![/] Typed client written to [grey]{Path.GetFileName(extensionDir)}/src/api/[/]");
             return 0;

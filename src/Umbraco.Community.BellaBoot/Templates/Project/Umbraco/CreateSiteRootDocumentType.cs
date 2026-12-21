@@ -11,14 +11,15 @@ namespace {name}.Umbraco.Migrations;
 public class CreateSiteRootDocumentType(
     IMigrationContext context,
     IContentTypeService contentTypeService,
-    IContentTypeEditingService contentTypeEditingService) : AsyncMigrationBase(context)
+    IContentTypeEditingService contentTypeEditingService,
+    IContentTypeContainerService containerService) : AsyncMigrationBase(context)
 {
     public const string SiteRootAlias = "siteRoot";
     public static readonly Guid SiteRootKey = new("0b5f1e5b-0a9a-4c4f-8e8c-1d01b2a3c4e1");
 
     protected override async Task MigrateAsync()
     {
-        if (contentTypeService.Get(SiteRootAlias) is not null)
+        if (contentTypeService.Get(SiteRootKey) is not null || contentTypeService.Get(SiteRootAlias) is not null)
             return;
 
         var model = new ContentTypeCreateModel
@@ -29,7 +30,8 @@ public class CreateSiteRootDocumentType(
             Description = "Repository at the content root. Sites live beneath it — the root itself never renders.",
             Icon = "icon-globe",
             AllowedAsRoot = true,
-            ContainerKey = CreateDocumentTypeFolders.RepositoriesKey,
+            ContainerKey = await CreateDocumentTypeFolders.FindAsync(
+                containerService, CreateDocumentTypeFolders.RepositoriesKey, CreateDocumentTypeFolders.RepositoriesName),
         };
 
         var attempt = await contentTypeEditingService.CreateAsync(model, Constants.Security.SuperUserKey);

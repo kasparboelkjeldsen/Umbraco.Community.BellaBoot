@@ -11,7 +11,7 @@ public static class DeleteCommand
     {
         var versionArg = new Argument<string>("version")
         {
-            Description = "Umbraco target version to remove (e.g. 17.3.5)",
+            Description = "Umbraco target version to remove (e.g. 17.8.2)",
         };
         var outputOpt = new Option<string?>("--output", "-o")
         {

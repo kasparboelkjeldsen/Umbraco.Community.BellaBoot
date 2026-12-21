@@ -16,7 +16,7 @@ public static class NewProjectCommand
         };
         var versionArg = new Argument<string?>("version")
         {
-            Description = "Umbraco version: Latest (default), LTS, or a semver string (e.g. 17.3.4)",
+            Description = "Umbraco version (17.5+): Latest (default), LTS, a major (19), a minor (17.8) or exact (17.8.2)",
             Arity = ArgumentArity.ZeroOrOne,
         };
         var outputOpt = new Option<string?>("--output", "-o")
@@ -39,6 +39,8 @@ public static class NewProjectCommand
             DefaultValueFactory = _ => "Administrator",
         };
 
+        var agentToolsOpt = AgentTools.Option();
+
         var command = new Command("project", "Scaffold a full Umbraco site project (agency base: site + Vue frontend + backoffice extensions)");
         command.Arguments.Add(nameArg);
         command.Arguments.Add(versionArg);
@@ -46,15 +48,17 @@ public static class NewProjectCommand
         command.Options.Add(emailOpt);
         command.Options.Add(passwordOpt);
         command.Options.Add(friendlyNameOpt);
+        command.Options.Add(agentToolsOpt);
 
         command.SetAction(async (parseResult, ct) =>
         {
             var rawName = parseResult.GetValue(nameArg)!;
-            var versionSelection = parseResult.GetValue(versionArg) ?? "Latest";
+            var versionInput = parseResult.GetValue(versionArg);
             var outputPath = parseResult.GetValue(outputOpt);
             var email = parseResult.GetValue(emailOpt)!;
             var password = parseResult.GetValue(passwordOpt)!;
             var friendlyName = parseResult.GetValue(friendlyNameOpt)!;
+            var agentTools = parseResult.GetValue(agentToolsOpt)!;
 
             AnsiConsole.Write(new FigletText("BellaBoot").Color(Color.HotPink));
 
@@ -77,23 +81,17 @@ public static class NewProjectCommand
             AnsiConsole.WriteLine();
 
             // Resolve the Umbraco version so templates, uSync and the backoffice npm package can pin to it
-            bool isExplicitVersion = versionSelection is not ("Latest" or "LTS");
-            string? knownVersion = isExplicitVersion ? versionSelection : null;
-            if (versionSelection == "Latest")
-            {
-                var fetched = await AnsiConsole.Status()
-                    .StartAsync("Checking latest release...", async ctx =>
-                    {
-                        ctx.Spinner(Spinner.Known.Dots);
-                        return await TargetCommand.FetchLatestVersionAsync(ct);
-                    });
-                if (fetched is not null)
-                    knownVersion = fetched;
-            }
+            var choice = await UmbracoReleases.ChooseAsync(versionInput ?? "Latest", ct);
+            if (choice is null)
+                return 1;
+
+            var versionSelection = choice.Selection;
+            var knownVersion = choice.Version;
 
             AnsiConsole.MarkupLine($"  Version : [cyan]{knownVersion ?? versionSelection}[/]");
             AnsiConsole.WriteLine();
 
+            Directory.CreateDirectory(targetDir);
             if (!await TargetCommand.EnsureTemplatesAsync(knownVersion, targetDir, ct))
                 return 1;
 
@@ -143,14 +141,14 @@ public static class NewProjectCommand
 
             await Workspace.InstallUsyncAsync(umbracoDir, resolvedVersion ?? versionSelection, ct);
 
+            var flavor = ProjectFlavor.Local(agentTools);
             WriteCommandmentsCode(name, umbracoDir);
             WriteFrontend(name, projectRoot);
             WriteBackoffice(name, umbMajor, projectRoot);
-            WriteMcpAndRules(name, umbMajor, projectRoot, umbracoDir);
+            WriteAgentToolsAndRules(name, umbMajor, projectRoot, umbracoDir, flavor);
 
-            WriteFile(projectRoot, $"{name}.slnx", T("Solution.slnx").Tok(name));
-            WriteFile(projectRoot, "AGENTS.md", T("AgentsMd.md").Tok(name));
-            WriteFile(projectRoot, "CLAUDE.md", T("ClaudeMd.md").Tok(name));
+            WriteFile(projectRoot, $"{name}.slnx", T("Solution.slnx", flavor).Tok(name, flavor));
+            WriteAgentDocs(name, projectRoot, flavor);
 
             var table = new Table()
                 .Border(TableBorder.Rounded)
@@ -163,7 +161,10 @@ public static class NewProjectCommand
             table.AddRow($"[green]{name}.BackofficeExtensions/[/]", $"Backoffice entry point → App_Plugins ({name.ToLowerInvariant()}.extensions),\n@umbraco-cms/backoffice ^{umbMajor}.0.0");
             table.AddRow("[green]AGENTS.md + CLAUDE.md[/]", "Project guide (structure, non-negotiable rules, ViewComponent pattern);\nCLAUDE.md points to AGENTS.md");
             table.AddRow("[green]UMBRACO-RULES.md[/]", "The ten project rules, short form");
-            table.AddRow("[green].mcp.json[/]", $"Umbraco MCP server (@umbraco-cms/mcp-dev@{umbMajor});\nMCPUSER api user auto-created on first local boot");
+            if (flavor.UsesMcp)
+                table.AddRow("[green].mcp.json[/]", $"Umbraco MCP server (@umbraco-cms/mcp-dev@{umbMajor});\nMCPUSER api user auto-created on first local boot");
+            if (flavor.UsesCli)
+                table.AddRow($"[green]{AgentTools.SkillPath}[/]", "Agent skill for bellaboot drive (the CLI way into Umbraco);\nMCPUSER api user auto-created on first local boot");
             AnsiConsole.Write(table);
 
             AnsiConsole.WriteLine();
@@ -191,7 +192,7 @@ public static class NewProjectCommand
         return string.Join('.', segments.Select(s => char.ToUpperInvariant(s[0]) + s[1..]));
     }
 
-    private static string? ExtractMajor(string? version)
+    internal static string? ExtractMajor(string? version)
     {
         if (version is null)
             return null;
@@ -204,7 +205,7 @@ public static class NewProjectCommand
             ? Directory.GetFiles(umbracoDir, "*.csproj").FirstOrDefault()
             : null;
 
-    private static void ConfigureModelsBuilder(string umbracoDir, string name)
+    internal static void ConfigureModelsBuilder(string umbracoDir, string name)
     {
         var path = Path.Combine(umbracoDir, "appsettings.Development.json");
         if (!File.Exists(path))
@@ -224,7 +225,7 @@ public static class NewProjectCommand
         File.WriteAllText(path, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new System.Text.UTF8Encoding(false));
     }
 
-    private static void WriteCommandmentsCode(string name, string umbracoDir)
+    internal static void WriteCommandmentsCode(string name, string umbracoDir)
     {
         var composers = Path.Combine(umbracoDir, "Composers");
         var services = Path.Combine(umbracoDir, "Services");
@@ -246,16 +247,47 @@ public static class NewProjectCommand
         WriteFile(notifications, "McpApiUserHandler.cs", T("Umbraco.McpApiUserHandler.cs").Tok(name));
     }
 
-    private static void WriteMcpAndRules(string name, string umbMajor, string projectRoot, string umbracoDir)
+    internal static void WriteAgentToolsAndRules(string name, string umbMajor, string projectRoot, string umbracoDir, ProjectFlavor flavor)
     {
-        var umbracoUrl = Workspace.GetInstanceHttpsUrl(umbracoDir) ?? "https://localhost:44300";
-        WriteFile(projectRoot, ".mcp.json",
-            T("McpJson.json").With("{umbMajor}", umbMajor).With("{umbracoUrl}", umbracoUrl));
-        WriteFile(projectRoot, ".gitleaksignore", T("GitleaksIgnore.txt").Tok(name));
-        WriteFile(projectRoot, "UMBRACO-RULES.md", T("UmbracoRules.md").Tok(name));
+        if (flavor.UsesMcp)
+        {
+            var umbracoUrl = Workspace.GetInstanceHttpsUrl(umbracoDir) ?? "https://localhost:44300";
+            WriteFile(projectRoot, ".mcp.json",
+                T("McpJson.json").With("{umbMajor}", umbMajor).With("{umbracoUrl}", umbracoUrl));
+        }
+
+        if (flavor.UsesCli)
+        {
+            var skill = Path.Combine(projectRoot, AgentTools.SkillPath);
+            if (File.Exists(skill))
+                AnsiConsole.MarkupLine($"[yellow]{AgentTools.SkillPath} already exists[/] — skipped.");
+            else
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(skill)!);
+                WriteFile(projectRoot, AgentTools.SkillPath, TemplateLoader.Load("Drive.skill.SKILL.md"));
+            }
+        }
+
+        WriteFile(projectRoot, ".gitleaksignore", T("GitleaksIgnore.txt", flavor).Tok(name, flavor));
+        WriteFile(projectRoot, "UMBRACO-RULES.md", T("UmbracoRules.md", flavor).Tok(name, flavor));
     }
 
-    private static void WriteFrontend(string name, string projectRoot)
+    // AGENTS.md is the primary guide (Copilot reads it); CLAUDE.md only points to it.
+    // Existing files are kept — an adapted repo may already have its own.
+    internal static void WriteAgentDocs(string name, string projectRoot, ProjectFlavor flavor)
+    {
+        foreach (var (file, template) in new[] { ("AGENTS.md", "AgentsMd.md"), ("CLAUDE.md", "ClaudeMd.md") })
+        {
+            if (File.Exists(Path.Combine(projectRoot, file)))
+            {
+                AnsiConsole.MarkupLine($"[yellow]{file} already exists[/] — skipped.");
+                continue;
+            }
+            WriteFile(projectRoot, file, T(template, flavor).Tok(name, flavor));
+        }
+    }
+
+    internal static void WriteFrontend(string name, string projectRoot)
     {
         var dir = Path.Combine(projectRoot, $"{name}.Frontend");
         Directory.CreateDirectory(Path.Combine(dir, "src", "components"));
@@ -272,7 +304,7 @@ public static class NewProjectCommand
         WriteFile(Path.Combine(dir, "src", "components"), "HelloWorld.ce.vue", T("Frontend.HelloWorldCe.vue"));
     }
 
-    private static void WriteBackoffice(string name, string umbMajor, string projectRoot)
+    internal static void WriteBackoffice(string name, string umbMajor, string projectRoot)
     {
         var dir = Path.Combine(projectRoot, $"{name}.BackofficeExtensions");
         Directory.CreateDirectory(Path.Combine(dir, "src"));
@@ -288,21 +320,68 @@ public static class NewProjectCommand
     }
 
     // BOM-less: vite's PostCSS config lookup JSON.parses package.json and rejects a BOM
-    private static void WriteFile(string dir, string filename, string content) =>
+    internal static void WriteFile(string dir, string filename, string content) =>
         File.WriteAllText(Path.Combine(dir, filename), content, new System.Text.UTF8Encoding(false));
 
     private static string T(string templateName) =>
         TemplateLoader.Load($"Project.{templateName}");
 
+    // Resolves <!--#local--> / <!--#cloud--> / <!--#cloud-commit--> / <!--#cloud-ci--> / <!--#mcp--> / <!--#cli--> sections
+    private static string T(string templateName, ProjectFlavor flavor)
+    {
+        var content = T(templateName);
+        foreach (var marker in ProjectFlavor.AllVariants)
+        {
+            content = flavor.Variants.Contains(marker)
+                ? Regex.Replace(content, $@"(?m)^[ \t]*<!--[#/]{marker}-->\r?\n?", "")
+                : Regex.Replace(content, $@"(?ms)^[ \t]*<!--#{marker}-->.*?<!--/{marker}-->\r?\n?", "");
+        }
+        return content;
+    }
+
     private static string ElementSafe(string name) =>
         string.Concat(name.Where(char.IsLetterOrDigit)).ToLowerInvariant();
 
-    private static string Tok(this string content, string name) =>
+    private static string Tok(this string content, string name, ProjectFlavor? flavor = null) =>
         content
+            .With("{src}", flavor?.Src ?? "")
             .With("{name}", name)
             .With("{namelower}", name.ToLowerInvariant())
             .With("{el}", ElementSafe(name));
 
     private static string With(this string s, string token, string value) =>
         s.Replace(token, value);
+}
+
+// Where a project's parts live and which template variant sections apply:
+// new project → repo root, local (uSync); adapt → src/ of an Umbraco Cloud repo (Deploy).
+// mcp / cli: how agents reach the running site — .mcp.json, bellaboot drive, or both.
+internal sealed record ProjectFlavor(string Src, string[] Variants)
+{
+    public static readonly string[] AllVariants = ["local", "cloud", "cloud-commit", "cloud-ci", "mcp", "cli"];
+    public static ProjectFlavor Local(string agentTools) => new("", ["local", .. AgentTools.Variants(agentTools)]);
+    public static ProjectFlavor Cloud(bool commitAssets, string agentTools) =>
+        new("src/", ["cloud", commitAssets ? "cloud-commit" : "cloud-ci", .. AgentTools.Variants(agentTools)]);
+
+    public bool UsesMcp => Variants.Contains("mcp");
+    public bool UsesCli => Variants.Contains("cli");
+}
+
+internal static class AgentTools
+{
+    public const string SkillPath = ".claude/skills/bellaboot-drive/SKILL.md";
+
+    public static Option<string> Option()
+    {
+        var option = new Option<string>("--agent-tools")
+        {
+            HelpName = "mcp|cli|both",
+            Description = "How AI agents reach the running site: mcp (.mcp.json, Umbraco's MCP server), cli (bellaboot drive + agent skill) or both",
+            DefaultValueFactory = _ => "both",
+        };
+        option.AcceptOnlyFromAmong("mcp", "cli", "both");
+        return option;
+    }
+
+    public static string[] Variants(string agentTools) => agentTools == "both" ? ["mcp", "cli"] : [agentTools];
 }

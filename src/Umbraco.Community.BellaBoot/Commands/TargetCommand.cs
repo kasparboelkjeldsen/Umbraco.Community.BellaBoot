@@ -1,6 +1,5 @@
 using System.CommandLine;
 using System.Diagnostics;
-using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Spectre.Console;
@@ -13,7 +12,7 @@ public static class TargetCommand
     {
         var versionArg = new Argument<string?>("version")
         {
-            Description = "Umbraco version to target: Latest, LTS, or a semver string (e.g. 17.3.4)",
+            Description = "Umbraco version (17.5+): Latest, LTS, a major (19), a minor (17.8) or exact (17.8.2). Omit to pick from a list",
             Arity = ArgumentArity.ZeroOrOne,
         };
 
@@ -73,39 +72,13 @@ public static class TargetCommand
                 AnsiConsole.WriteLine();
             }
 
-            // Resolve version
-            string versionSelection;
-            if (!string.IsNullOrEmpty(versionInput))
-            {
-                versionSelection = versionInput;
-            }
-            else
-            {
-                var choice = AnsiConsole.Prompt(
-                    new SelectionPrompt<string>()
-                        .Title("Which [bold]Umbraco version[/] do you want to target?")
-                        .AddChoices("Latest", "LTS", "Enter a version number"));
+            var choice = await UmbracoReleases.ChooseAsync(versionInput, ct);
+            if (choice is null)
+                return 1;
 
-                versionSelection = choice == "Enter a version number"
-                    ? AnsiConsole.Ask<string>("Version number [grey](e.g. 17.3.4)[/]:")
-                    : choice;
-            }
-
+            var versionSelection = choice.Selection;
+            var knownVersion = choice.Version;
             bool isExplicitVersion = versionSelection is not ("Latest" or "LTS");
-
-            // For Latest, try to resolve the exact version number upfront from the releases page
-            string? knownVersion = isExplicitVersion ? versionSelection : null;
-            if (versionSelection == "Latest")
-            {
-                var fetched = await AnsiConsole.Status()
-                    .StartAsync("Checking latest release...", async ctx =>
-                    {
-                        ctx.Spinner(Spinner.Known.Dots);
-                        return await FetchLatestVersionAsync(ct);
-                    });
-                if (fetched is not null)
-                    knownVersion = fetched;
-            }
 
             // Check if target already exists when version is known
             if (knownVersion is not null)
@@ -266,22 +239,6 @@ public static class TargetCommand
         }
 
         return true;
-    }
-
-    internal static async Task<string?> FetchLatestVersionAsync(CancellationToken ct)
-    {
-        try
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("BellaBoot/1.0");
-            var html = await http.GetStringAsync("https://releases.umbraco.com/all-releases", ct);
-            var match = Regex.Match(html, @"href=""/release/umbraco/Umbraco-CMS/(\d+\.\d+\.\d+)""");
-            return match.Success ? match.Groups[1].Value : null;
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     internal static string? ExtractUmbracoVersion(string csprojPath)

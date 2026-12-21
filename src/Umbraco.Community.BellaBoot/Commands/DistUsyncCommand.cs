@@ -9,7 +9,7 @@ public static class DistUsyncCommand
     {
         var sourceArg = new Argument<string?>("source")
         {
-            Description = "Instance to use as source (e.g. 17.3.5). Defaults to the one with the newest uSync files.",
+            Description = "Instance to use as source (e.g. 17.8.2). Defaults to the one with the newest uSync files.",
             Arity = ArgumentArity.ZeroOrOne,
         };
         var outputOpt = new Option<string?>("--output", "-o")

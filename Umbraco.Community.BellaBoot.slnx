@@ -2,4 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Umbraco.Community.BellaBoot/Umbraco.Community.BellaBoot.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Umbraco.Community.BellaBoot.Tests/Umbraco.Community.BellaBoot.Tests.csproj" />
+  </Folder>
 </Solution>

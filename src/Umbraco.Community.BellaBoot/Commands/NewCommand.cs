@@ -81,12 +81,12 @@ public static class NewCommand
             table.AddRow($"[green]{name}.slnx[/]", "Solution file");
             if (frontend)
             {
-                table.AddRow($"[green]{name}.Backend/[/]", "net10.0 NuGet package, example API + swagger doc, ui/ as pack output");
+                table.AddRow($"[green]{name}.Backend/[/]", "net10.0 + net11.0 NuGet package (Umbraco 17.5–19), example API + swagger doc, ui/ as pack output");
                 table.AddRow($"[green]{name}.Extension/[/]", "Vite + TypeScript, example section calling the API, outputs to Backend/ui/");
             }
             else
             {
-                table.AddRow($"[green]{name}.Backend/[/]", "net10.0 NuGet package, composer + example service, appsettings schema");
+                table.AddRow($"[green]{name}.Backend/[/]", "net10.0 + net11.0 NuGet package (Umbraco 17.5–19), composer + example service, appsettings schema");
             }
             table.AddRow("[green]AGENTS.md + CLAUDE.md[/]", "Project guide for AI agents and humans");
 
@@ -95,12 +95,12 @@ public static class NewCommand
             if (frontend)
             {
                 AnsiConsole.MarkupLine($"[grey]cd {name}.Extension && npm install && npm run build[/]");
-                AnsiConsole.MarkupLine("Run [grey]bellaboot target[/] to spin up an Umbraco test instance, then [grey]bellaboot dev[/].");
+                AnsiConsole.MarkupLine("Run [grey]bellaboot target[/] to spin up an Umbraco test instance; AGENTS.md describes how to run it.");
                 AnsiConsole.MarkupLine($"[grey]The example section appears after enabling it for your user group (Users > Groups).[/]");
             }
             else
             {
-                AnsiConsole.MarkupLine("Run [grey]bellaboot target[/] to spin up an Umbraco test instance, then [grey]bellaboot dev[/].");
+                AnsiConsole.MarkupLine("Run [grey]bellaboot target[/] to spin up an Umbraco test instance; AGENTS.md describes how to run it.");
             }
 
             return 0;
@@ -214,7 +214,7 @@ public static class NewCommand
                 AnsiConsole.MarkupLine($"[yellow]{file} already exists[/] — skipped.");
                 continue;
             }
-            WriteFile(targetDir, file, T(template, frontend).With("{name}", name));
+            WriteFile(targetDir, file, T(template, frontend).With("{name}", name).With("{namelower}", name.ToLowerInvariant()));
         }
     }
 

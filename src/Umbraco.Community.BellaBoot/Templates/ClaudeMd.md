@@ -1,7 +1,7 @@
 # {name} — Claude Instructions
 
 <!--#frontend-->
-{name} is an Umbraco Bellissima (v14+) backoffice package (backend NuGet + TypeScript/Lit frontend extension), scaffolded and managed with [BellaBoot](https://github.com/kasparboelkjeldsen/Umbraco.Community.BellaBoot) (`dotnet tool install -g Umbraco.Community.BellaBoot`).
+{name} is an Umbraco (17.5–19) backoffice package (backend NuGet + TypeScript/Lit frontend extension), scaffolded and managed with [BellaBoot](https://github.com/kasparboelkjeldsen/Umbraco.Community.BellaBoot) (`dotnet tool install -g Umbraco.Community.BellaBoot`).
 <!--/frontend-->
 <!--#backend-only-->
 {name} is a backend-only Umbraco package (a .NET class library packed as NuGet, no backoffice UI), scaffolded and managed with [BellaBoot](https://github.com/kasparboelkjeldsen/Umbraco.Community.BellaBoot) (`dotnet tool install -g Umbraco.Community.BellaBoot`).
@@ -11,9 +11,9 @@ Read **AGENTS.md** in this directory for the full project description, structure
 
 Quick rules:
 
-- Use `bellaboot` commands for workflow tasks (test instances, dev loop, packing, publishing) instead of manual steps; `bellaboot ai-help` prints the full reference.
+- Use `bellaboot` commands for test instances, packing and publishing (`bellaboot help --plain` prints the reference). Run the test instance and the extension watcher yourself, as described under "Running it" in AGENTS.md.
 <!--#frontend-->
 - `{name}.Backend/ui/` and `{name}.Extension/src/api/` are generated output — never edit them by hand.
 <!--/frontend-->
-- Backend targets net10.0 (Umbraco 17/18); targeting a prerelease Umbraco can add newer frameworks to the csproj — code must compile for all listed TargetFrameworks.
+- Backend multi-targets net10.0 (Umbraco 17.5–18) and net11.0 (Umbraco 19); targeting a newer Umbraco can add further frameworks to the csproj — code must compile for all listed TargetFrameworks.
 - `Umbraco/<version>/` folders are disposable local test instances, not part of the package.
